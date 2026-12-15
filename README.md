@@ -35,6 +35,7 @@ CONNECTOR_SPRING_PROFILES=local-simulator,mock-atlas docker compose up --build
 
 ## Documentation
 - [Atlas Integration Architecture & Conflict Log](docs/atlas-integration.md)
+- [Kafka Communication, Message Formats & Flow](docs/kafka-communication.md)
 - [Event Contracts, Schemas & Capabilities](docs/event-contracts.md)
 - [Execution Lifecycle & State Separation](docs/execution-lifecycle.md)
 - [Failure Recovery, Fencing & Idempotency](docs/failure-recovery.md)
