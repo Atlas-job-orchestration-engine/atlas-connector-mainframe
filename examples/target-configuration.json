@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "tenantId": "finance",
+  "applicationId": "reconciliation",
+  "targetRef": "finance-mainframe-test",
+  "targetVersion": 3,
+  "connectorType": "MAINFRAME",
+  "jobType": "JCL_BATCH_JOB",
+  "jobDefinitionVersion": 1,
+  "integrationStrategy": "AGENT",
+  "credentialRef": "finance-mainframe-credential",
+  "nativeConfig": {
+    "systemRef": "TK5",
+    "lparRef": "LPAR-01",
+    "lparId": "prod",
+    "registeredJobRef": "echo-message"
+  },
+  "parameterSchemaRef": "mainframe-params-v1",
+  "allowedParameters": ["businessDate", "MESSAGE"],
+  "requiredParameters": [],
+  "observationPolicyRef": "mainframe-monitor-v1",
+  "exitCriteriaRef": "finance-mainframe-exit-v1",
+  "cancellationSupported": true,
+  "maxParameterBytes": 8192
+}

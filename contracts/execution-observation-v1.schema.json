@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://atlas.internal/contracts/execution-observation-v1.schema.json",
+  "title": "Atlas Execution Observation v1 (Proposed)",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "eventId",
+    "eventType",
+    "occurredAt",
+    "tenantId",
+    "applicationId",
+    "workflowRunId",
+    "nodeId",
+    "jobRunId",
+    "attemptId",
+    "connectorType",
+    "targetRef",
+    "targetVersion",
+    "correlationId",
+    "observationKind",
+    "executionStatus",
+    "observedAt",
+    "observationSequence",
+    "evidence"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "integer", "const": 1 },
+    "eventId": { "type": "string", "minLength": 1 },
+    "eventType": { "type": "string", "const": "EXECUTION_OBSERVED" },
+    "occurredAt": { "type": "string", "format": "date-time" },
+    "tenantId": { "type": "string", "minLength": 1 },
+    "applicationId": { "type": "string", "minLength": 1 },
+    "workflowRunId": { "type": "string", "minLength": 1 },
+    "nodeId": { "type": "string", "minLength": 1 },
+    "jobRunId": { "type": "string", "minLength": 1 },
+    "attemptId": { "type": "string", "minLength": 1 },
+    "connectorType": { "type": "string", "const": "MAINFRAME" },
+    "targetRef": { "type": "string", "minLength": 1 },
+    "targetVersion": { "type": "integer", "minimum": 1 },
+    "correlationId": { "type": "string", "minLength": 1 },
+    "causationId": { "type": ["string", "null"] },
+    "observationKind": {
+      "type": "string",
+      "enum": [
+        "COMMAND_ACCEPTED",
+        "SUBMISSION_ACKNOWLEDGED",
+        "NATIVE_PROGRESS",
+        "NATIVE_TERMINAL",
+        "SUBMISSION_REJECTED",
+        "UNCERTAIN",
+        "RECONCILIATION",
+        "CONTROL_OBSERVATION"
+      ]
+    },
+    "executionStatus": {
+      "type": "string",
+      "enum": [
+        "SUBMITTING",
+        "SUBMITTED",
+        "QUEUED",
+        "RUNNING",
+        "SUCCEEDED",
+        "FAILED",
+        "CANCELLED",
+        "TIMED_OUT",
+        "UNKNOWN"
+      ]
+    },
+    "nativeExecutionId": { "type": ["string", "null"] },
+    "nativeStatus": { "type": ["string", "null"] },
+    "observedAt": { "type": "string", "format": "date-time" },
+    "observationSequence": { "type": "integer", "minimum": 1 },
+    "evidence": {
+      "type": "object",
+      "required": ["source", "reference"],
+      "properties": {
+        "source": { "type": "string", "minLength": 1 },
+        "reference": { "type": ["string", "null"] },
+        "nativeEventId": { "type": ["string", "null"] }
+      }
+    },
+    "timing": {
+      "type": ["object", "null"],
+      "properties": {
+        "startedAt": { "type": ["string", "null"], "format": "date-time" },
+        "endedAt": { "type": ["string", "null"], "format": "date-time" },
+        "executionDurationMs": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "businessOutcome": {
+      "type": ["object", "null"],
+      "required": ["code"],
+      "properties": {
+        "code": { "type": "string", "const": "UNDETERMINED" }
+      }
+    },
+    "metrics": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "required": ["name", "value", "unit", "observedAt", "source"],
+        "properties": {
+          "name": { "type": "string" },
+          "value": { "type": "number" },
+          "unit": { "type": "string" },
+          "observedAt": { "type": "string", "format": "date-time" },
+          "source": { "type": "string" }
+        }
+      }
+    },
+    "error": {
+      "type": ["object", "null"],
+      "required": ["code", "message", "retryable"],
+      "properties": {
+        "code": { "type": "string" },
+        "message": { "type": "string" },
+        "retryable": { "type": "boolean" }
+      }
+    }
+  },
+  "additionalProperties": true
+}

@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mock Atlas — Mainframe Kafka Test Console</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+      --info: #6366f1;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 14px 24px;
+      border-bottom: 1px solid var(--border);
+      background: #0b1220;
+    }
+    header h1 { margin: 0; font-size: 1.1rem; font-weight: 600; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      background: #0f2942;
+      border: 1px solid var(--border);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+    .dot.up { background: var(--ok); }
+    .dot.down { background: var(--err); }
+    main {
+      display: grid;
+      grid-template-columns: 380px 1fr;
+      gap: 18px;
+      padding: 18px 24px;
+      max-width: 1500px;
+      margin: 0 auto;
+    }
+    @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .card h2 {
+      margin: 0 0 12px 0;
+      font-size: 0.95rem;
+      color: var(--accent);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    label {
+      display: block;
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-bottom: 4px;
+      margin-top: 10px;
+    }
+    input, select, textarea {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #0f172a;
+      color: var(--text);
+      font-size: 0.88rem;
+      font-family: inherit;
+    }
+    textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; min-height: 82px; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    button {
+      cursor: pointer;
+      border: 0;
+      border-radius: 6px;
+      padding: 9px 14px;
+      font-weight: 600;
+      font-size: 0.85rem;
+      background: var(--accent);
+      color: #082f49;
+    }
+    button:hover { filter: brightness(1.08); }
+    button.secondary { background: #334155; color: var(--text); padding: 5px 9px; font-size: 0.76rem; }
+    button.danger { background: #7f1d1d; color: #fecaca; padding: 5px 9px; font-size: 0.76rem; }
+    .submit-btn { width: 100%; margin-top: 14px; padding: 11px; }
+    .status-badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 700;
+    }
+    .st-SUCCEEDED { background: #14532d; color: #86efac; }
+    .st-FAILED, .st-CANCELLED, .st-TIMED_OUT { background: #7f1d1d; color: #fca5a5; }
+    .st-SUBMITTING, .st-SUBMITTED, .st-QUEUED, .st-RUNNING, .st-PUBLISHED_TO_KAFKA { background: #1e3a8a; color: #93c5fd; }
+    .st-UNKNOWN { background: #78350f; color: #fde68a; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
+    th, td { text-align: left; padding: 8px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    th { color: var(--muted); font-weight: 600; font-size: 0.76rem; text-transform: uppercase; }
+    tr.selected { background: rgba(56, 189, 248, 0.12); }
+    tr:hover { background: rgba(255, 255, 255, 0.03); cursor: pointer; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.79rem; }
+    pre {
+      background: #0b1220;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      overflow-x: auto;
+      font-size: 0.77rem;
+      max-height: 300px;
+      margin: 8px 0 0 0;
+    }
+    .timeline-item {
+      border-left: 2px solid var(--accent);
+      padding: 6px 10px;
+      margin: 8px 0;
+      background: rgba(15, 23, 42, 0.7);
+      border-radius: 0 6px 6px 0;
+    }
+    .muted { color: var(--muted); font-size: 0.78rem; }
+    .banner {
+      margin-top: 10px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      font-size: 0.8rem;
+      background: #0b1220;
+      border: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Mock Atlas Coordinator (Kafka Test UI)</h1>
+    <div class="muted" id="topicInfo">Connecting to Kafka...</div>
+  </div>
+  <div class="pill"><span class="dot" id="kafkaDot"></span><span id="kafkaStatus">Checking Kafka...</span></div>
+</header>
+
+<main>
+  <section class="card">
+    <h2>Send EXECUTION_REQUESTED</h2>
+    <label for="preset">Target LPAR Preset</label>
+    <select id="preset">
+      <option value="prod">PROD (PRD1) — finance-mainframe-test v3 (echo-message)</option>
+      <option value="uat">UAT (UAT1) — finance-mainframe-uat v1 (verify-lpar)</option>
+      <option value="batch">BATCH (BAT1) — finance-mainframe-batch v1 (verify-lpar)</option>
+    </select>
+
+    <div class="row">
+      <div>
+        <label for="targetRef">targetRef</label>
+        <input id="targetRef" value="finance-mainframe-test" />
+      </div>
+      <div>
+        <label for="targetVersion">targetVersion</label>
+        <input id="targetVersion" type="number" value="3" />
+      </div>
+    </div>
+
+    <div class="row">
+      <div>
+        <label for="tenantId">tenantId</label>
+        <input id="tenantId" value="finance" />
+      </div>
+      <div>
+        <label for="deadlineSeconds">Deadline (seconds)</label>
+        <input id="deadlineSeconds" type="number" value="300" />
+      </div>
+    </div>
+
+    <label for="message">MESSAGE parameter</label>
+    <input id="message" value="HELLO FROM MOCK ATLAS WEB UI" />
+
+    <label for="businessDate">businessDate parameter</label>
+    <input id="businessDate" value="2026-12-14" />
+
+    <button class="submit-btn" id="submitBtn">Publish to Kafka (EXECUTION_REQUESTED)</button>
+    <div class="banner muted" id="submitBanner">Publishes directly to <code>atlas.execution.requested.mainframe.v1</code> and listens on <code>atlas.execution.observed.v1</code>.</div>
+  </section>
+
+  <section style="display:flex; flex-direction:column; gap:18px;">
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <h2 style="margin:0;">Tracked Executions (Live from Kafka)</h2>
+        <button class="secondary" id="clearBtn">Clear List</button>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>JobRun / Attempt</th>
+              <th>Target</th>
+              <th>Native Execution ID</th>
+              <th>Status</th>
+              <th>RC</th>
+              <th>Duration</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="runsBody">
+            <tr><td colspan="7" class="muted">No observations yet. Submit a job on the left.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card" id="detailCard" style="display:none;">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h2 style="margin:0;">Observation Timeline: <span id="detailTitle" class="mono"></span></h2>
+        <button class="secondary" id="spoolBtn" style="display:none;">Fetch Mainframe JES Spool</button>
+      </div>
+      <div id="timelineContainer"></div>
+      <div id="spoolContainer" style="display:none;">
+        <h3 style="font-size:0.85rem; margin:14px 0 4px 0; color:var(--accent);">Mainframe JES2 Spool Output</h3>
+        <pre id="spoolOutput"></pre>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+  const PRESETS = {
+    prod: { targetRef: "finance-mainframe-test", targetVersion: 3 },
+    uat: { targetRef: "finance-mainframe-uat", targetVersion: 1 },
+    batch: { targetRef: "finance-mainframe-batch", targetVersion: 1 }
+  };
+
+  let runsMap = new Map();
+  let selectedAttemptKey = null;
+
+  document.getElementById("preset").addEventListener("change", (e) => {
+    const p = PRESETS[e.target.value];
+    if (p) {
+      document.getElementById("targetRef").value = p.targetRef;
+      document.getElementById("targetVersion").value = p.targetVersion;
+    }
+  });
+
+  async function refreshHealth() {
+    try {
+      const res = await fetch("/api/health");
+      const h = await res.json();
+      const dot = document.getElementById("kafkaDot");
+      const status = document.getElementById("kafkaStatus");
+      dot.className = "dot " + (h.kafkaConsumerConnected ? "up" : "down");
+      status.textContent = h.kafkaConsumerConnected ? "Kafka Connected" : ("Kafka Disconnected: " + (h.lastKafkaError || ""));
+      document.getElementById("topicInfo").textContent =
+        `Broker: ${h.bootstrapServers} | Out: ${h.executionTopic} | In: ${h.observationTopic}`;
+    } catch (e) {
+      document.getElementById("kafkaStatus").textContent = "UI backend unreachable";
+    }
+  }
+
+  document.getElementById("submitBtn").addEventListener("click", async () => {
+    const btn = document.getElementById("submitBtn");
+    const banner = document.getElementById("submitBanner");
+    btn.disabled = true;
+    try {
+      const payload = {
+        tenantId: document.getElementById("tenantId").value.trim(),
+        targetRef: document.getElementById("targetRef").value.trim(),
+        targetVersion: parseInt(document.getElementById("targetVersion").value, 10),
+        deadlineSeconds: parseInt(document.getElementById("deadlineSeconds").value, 10),
+        parameters: {
+          businessDate: document.getElementById("businessDate").value.trim(),
+          MESSAGE: document.getElementById("message").value
+        }
+      };
+      const res = await fetch("/api/submit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Submit failed");
+      runsMap.set(data.run.attemptKey, data.run);
+      selectedAttemptKey = data.run.attemptKey;
+      banner.innerHTML = `Sent key <code class="mono">${data.kafkaKey}</code> (partition ${data.partition}, offset ${data.offset})`;
+      render();
+    } catch (err) {
+      banner.textContent = "Error: " + err.message;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  async function sendControl(run, action, e) {
+    e.stopPropagation();
+    const res = await fetch("/api/control", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tenantId: run.tenantId,
+        jobRunId: run.jobRunId,
+        attemptId: run.attemptId,
+        targetRef: run.targetRef,
+        targetVersion: run.targetVersion,
+        nativeExecutionId: run.nativeExecutionId,
+        controlAction: action
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) alert("Control error: " + (data.error || "unknown"));
+  }
+
+  function render() {
+    const tbody = document.getElementById("runsBody");
+    const list = Array.from(runsMap.values()).sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
+    if (list.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7" class="muted">No observations yet. Submit a job on the left.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = "";
+    for (const run of list) {
+      const tr = document.createElement("tr");
+      if (run.attemptKey === selectedAttemptKey) tr.className = "selected";
+      tr.onclick = () => { selectedAttemptKey = run.attemptKey; document.getElementById("spoolContainer").style.display = "none"; render(); };
+      const st = run.status || "UNKNOWN";
+      tr.innerHTML = `
+        <td><div class="mono">${run.jobRunId || "-"}</div><div class="muted mono">${run.attemptId}</div></td>
+        <td><div>${run.targetRef || "-"}</div><div class="muted">v${run.targetVersion ?? "-"}</div></td>
+        <td class="mono">${run.nativeExecutionId || "-"}</td>
+        <td><span class="status-badge st-${st}">${st}</span></td>
+        <td class="mono">${run.returnCode !== null && run.returnCode !== undefined ? run.returnCode : "-"}</td>
+        <td class="mono">${run.durationMs !== null && run.durationMs !== undefined ? run.durationMs + " ms" : "-"}</td>
+        <td>
+          <button class="secondary" data-act="RECONCILE">Reconcile</button>
+          <button class="danger" data-act="CANCEL">Cancel</button>
+        </td>
+      `;
+      tr.querySelector('[data-act="RECONCILE"]').onclick = (e) => sendControl(run, "RECONCILE", e);
+      tr.querySelector('[data-act="CANCEL"]').onclick = (e) => sendControl(run, "CANCEL", e);
+      tbody.appendChild(tr);
+    }
+
+    const selected = selectedAttemptKey ? runsMap.get(selectedAttemptKey) : null;
+    const detailCard = document.getElementById("detailCard");
+    if (!selected) {
+      detailCard.style.display = "none";
+      return;
+    }
+    detailCard.style.display = "block";
+    document.getElementById("detailTitle").textContent = `${selected.kafkaKey} (${selected.attemptId})`;
+    const container = document.getElementById("timelineContainer");
+    container.innerHTML = "";
+
+    const spoolBtn = document.getElementById("spoolBtn");
+    const parts = (selected.nativeExecutionId || "").split(":");
+    if (parts.length >= 4 && parts[0] !== "SIM") {
+      spoolBtn.style.display = "inline-block";
+      spoolBtn.onclick = async () => {
+        const outEl = document.getElementById("spoolOutput");
+        document.getElementById("spoolContainer").style.display = "block";
+        outEl.textContent = "Loading mainframe JES2 spool...";
+        const r = await fetch(`/api/spool?lparId=${encodeURIComponent(parts[1])}&trackingId=${encodeURIComponent(parts[3])}`);
+        const d = await r.json();
+        outEl.textContent = d.output || JSON.stringify(d, null, 2);
+      };
+    } else {
+      spoolBtn.style.display = "none";
+    }
+
+    if (!selected.observations || selected.observations.length === 0) {
+      container.innerHTML = '<div class="muted" style="margin-top:8px;">Waiting for connector observations on <code>atlas.execution.observed.v1</code>...</div>';
+      return;
+    }
+    for (const obs of selected.observations) {
+      const div = document.createElement("div");
+      div.className = "timeline-item";
+      const metricsTxt = (obs.metrics || []).map(m => `${m.name}=${m.value}${m.unit ? " " + m.unit : ""}`).join(", ");
+      const errTxt = obs.error ? ` | Error: ${obs.error.code} (${obs.error.message})` : "";
+      div.innerHTML = `
+        <div>
+          <strong>#${obs.observationSequence} ${obs.observationKind}</strong>
+          <span class="status-badge st-${obs.executionStatus}">${obs.executionStatus}</span>
+          <span class="muted mono" style="margin-left:8px;">${obs.occurredAt}</span>
+        </div>
+        <div class="muted mono" style="margin-top:4px;">
+          nativeStatus=${obs.nativeStatus || "-"} | businessOutcome=${obs.businessOutcome?.code || "-"}${metricsTxt ? " | " + metricsTxt : ""}${errTxt}
+        </div>
+        <details style="margin-top:4px;">
+          <summary class="muted" style="cursor:pointer;">Raw Kafka JSON</summary>
+          <pre>${JSON.stringify(obs, null, 2)}</pre>
+        </details>
+      `;
+      container.appendChild(div);
+    }
+  }
+
+  function connectSse() {
+    const es = new EventSource("/api/stream");
+    es.onmessage = (e) => {
+      const msg = JSON.parse(e.data);
+      if (msg.type === "snapshot") {
+        runsMap.clear();
+        for (const r of msg.runs) runsMap.set(r.attemptKey, r);
+        if (selectedAttemptKey && !runsMap.has(selectedAttemptKey)) selectedAttemptKey = null;
+      } else if (msg.type === "run_updated") {
+        runsMap.set(msg.run.attemptKey, msg.run);
+      }
+      render();
+    };
+  }
+
+  document.getElementById("clearBtn").addEventListener("click", async () => {
+    await fetch("/api/clear", { method: "POST" });
+    runsMap.clear();
+    selectedAttemptKey = null;
+    document.getElementById("spoolContainer").style.display = "none";
+    render();
+  });
+
+  refreshHealth();
+  setInterval(refreshHealth, 5000);
+  connectSse();
+</script>
+</body>
+</html>

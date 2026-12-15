@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "eventId": "66666666-6666-4666-8666-666666666666",
+  "eventType": "EXECUTION_OBSERVED",
+  "occurredAt": "2026-12-12T03:31:00Z",
+  "tenantId": "finance",
+  "applicationId": "reconciliation",
+  "workflowRunId": "22222222-2222-4222-8222-222222222222",
+  "nodeId": "mainframe-batch",
+  "jobRunId": "33333333-3333-4333-8333-333333333333",
+  "attemptId": "44444444-4444-4444-8444-444444444444",
+  "connectorType": "MAINFRAME",
+  "targetRef": "finance-mainframe-test",
+  "targetVersion": 3,
+  "correlationId": "finance-2026-12-12",
+  "causationId": "11111111-1111-4111-8111-111111111111",
+  "observationKind": "NATIVE_TERMINAL",
+  "executionStatus": "SUCCEEDED",
+  "nativeExecutionId": "TK5:prod:JOB01234:prod-AT444444-abc12345",
+  "nativeStatus": "COMPLETED",
+  "observedAt": "2026-12-12T03:31:00Z",
+  "observationSequence": 4,
+  "evidence": {
+    "source": "APPROVED_AGENT",
+    "reference": "TK5:prod:JOB01234:prod-AT444444-abc12345",
+    "nativeEventId": null
+  },
+  "timing": {
+    "startedAt": "2026-12-12T03:30:10Z",
+    "endedAt": "2026-12-12T03:31:00Z",
+    "executionDurationMs": 50000
+  },
+  "businessOutcome": {
+    "code": "UNDETERMINED"
+  },
+  "metrics": [
+    {
+      "name": "mainframe.return_code",
+      "value": 0,
+      "unit": "code",
+      "observedAt": "2026-12-12T03:31:00Z",
+      "source": "APPROVED_AGENT"
+    },
+    {
+      "name": "execution.duration",
+      "value": 50000,
+      "unit": "ms",
+      "observedAt": "2026-12-12T03:31:00Z",
+      "source": "APPROVED_AGENT"
+    }
+  ],
+  "error": null
+}

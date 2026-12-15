@@ -1,0 +1,65 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: atlas-mainframe-postgres
+    environment:
+      POSTGRES_DB: atlas_mainframe
+      POSTGRES_USER: atlas
+      POSTGRES_PASSWORD: atlas_dev_only
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U atlas -d atlas_mainframe"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  kafka:
+    image: apache/kafka:3.8.1
+    container_name: atlas-mainframe-kafka
+    ports:
+      - "9092:9092"
+      - "29092:29092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,PLAINTEXT_HOST://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  mainframe-connector:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: atlas-mainframe-connector
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    ports:
+      - "${CONNECTOR_PORT:-9080}:9080"
+    environment:
+      ATLAS_DB_URL: jdbc:postgresql://postgres:5432/atlas_mainframe
+      ATLAS_DB_USER: atlas
+      ATLAS_DB_PASSWORD: atlas_dev_only
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      ATLAS_CONNECTOR_KAFKA_ENABLED: "true"
+      ATLAS_WORKERS_SCHEDULING: "true"
+      TK5_CLI_ENABLED: "false"
+      # Set SPRING_PROFILES_ACTIVE=local-simulator (and optionally local-simulator,mock-atlas)
+      # when running isolated without external Hercules LPAR instances on host network.
+      SPRING_PROFILES_ACTIVE: "${CONNECTOR_SPRING_PROFILES:-local-simulator}"

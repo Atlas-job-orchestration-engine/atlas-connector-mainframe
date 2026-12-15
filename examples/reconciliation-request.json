@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "eventId": "88888888-8888-4888-8888-888888888888",
+  "eventType": "EXECUTION_CONTROL_REQUESTED",
+  "occurredAt": "2026-12-12T03:40:00Z",
+  "tenantId": "finance",
+  "applicationId": "reconciliation",
+  "workflowRunId": "22222222-2222-4222-8222-222222222222",
+  "nodeId": "mainframe-batch",
+  "jobRunId": "33333333-3333-4333-8333-333333333333",
+  "attemptId": "44444444-4444-4444-8444-444444444444",
+  "connectorType": "MAINFRAME",
+  "targetRef": "finance-mainframe-test",
+  "targetVersion": 3,
+  "correlationId": "finance-2026-12-12",
+  "controlAction": "RECONCILE",
+  "controlRequestId": "reconcile-101",
+  "nativeExecutionId": null,
+  "reason": "SUBMISSION_OUTCOME_UNCERTAIN"
+}

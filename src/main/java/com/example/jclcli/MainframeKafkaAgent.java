@@ -1,6 +1,10 @@
 // MainframeKafkaAgent.java
 package com.example.jclcli;
 
+import com.example.jclcli.jcl.JclFormatter;
+import com.example.jclcli.model.JobStatusResult;
+import com.example.jclcli.model.JobSubmissionRequest;
+import com.example.jclcli.service.LparOrchestratorService;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
@@ -18,9 +22,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 @Component
@@ -28,7 +31,7 @@ public class MainframeKafkaAgent {
 
     private static final Logger log = LoggerFactory.getLogger(MainframeKafkaAgent.class);
 
-    private final Tk5JobService jobService;
+    private final LparOrchestratorService orchestrator;
     private final KafkaTemplate<String, String> kafka;
     private final ObjectMapper mapper;
     private final String signalTopic;
@@ -36,17 +39,16 @@ public class MainframeKafkaAgent {
     private final long pollTimeoutMs;
     private final long pollIntervalMs;
     private final Set<String> seenJobRunIds = ConcurrentHashMap.newKeySet();
-    private final ExecutorService workers = Executors.newFixedThreadPool(4);
 
     public MainframeKafkaAgent(
-            Tk5JobService jobService,
+            LparOrchestratorService orchestrator,
             KafkaTemplate<String, String> kafka,
             ObjectMapper mapper,
             @Value("${atlas.kafka.signal-topic}") String signalTopic,
             @Value("${atlas.agent.connector-type:MAINFRAME}") String connectorType,
-            @Value("${tk5.job.poll-timeout-ms:15000}") long pollTimeoutMs,
+            @Value("${tk5.job.poll-timeout-ms:30000}") long pollTimeoutMs,
             @Value("${tk5.job.poll-interval-ms:500}") long pollIntervalMs) {
-        this.jobService = jobService;
+        this.orchestrator = orchestrator;
         this.kafka = kafka;
         this.mapper = mapper;
         this.signalTopic = signalTopic;
@@ -55,7 +57,9 @@ public class MainframeKafkaAgent {
         this.pollIntervalMs = pollIntervalMs;
     }
 
-    @KafkaListener(topics = "#{'${atlas.kafka.ready-topics}'.split(',')}")
+    @KafkaListener(
+            topics = "#{'${atlas.kafka.ready-topics}'.split(',')}",
+            autoStartup = "${mainframe.kafka.enabled:false}")
     public void onJobReady(
             String payload,
             @Header(name = KafkaHeaders.RECEIVED_KEY, required = false) String key,
@@ -77,44 +81,124 @@ public class MainframeKafkaAgent {
             return;
         }
 
+        // If this agent is pinned to a specific LPAR, ignore events targeting other LPARs
+        if (!orchestrator.isAssignedTo(event.executionDomain())) {
+            log.debug("Skipping event {} for executionDomain={} (agent assigned to another LPAR)",
+                    event.jobRunId(), event.executionDomain());
+            ack.acknowledge();
+            return;
+        }
+
         if (event.jobRunId() == null || !seenJobRunIds.add(event.jobRunId())) {
             log.info("Skipping duplicate/invalid jobRunId={}", event.jobRunId());
             ack.acknowledge();
             return;
         }
 
-        log.info("Accepted MAINFRAME job from {} | nodeId={} targetRef={} jobRunId={}",
-                topic, event.nodeId(), event.targetRef(), event.jobRunId());
+        String replyKey = key != null ? key : event.tenantId() + ":" + event.workflowRunId();
+        String targetLpar;
+        try {
+            targetLpar = orchestrator.resolveTargetLparId(event.executionDomain());
+        } catch (IllegalArgumentException ex) {
+            log.error("Unknown executionDomain={} for jobRunId={}: {}",
+                    event.executionDomain(), event.jobRunId(), ex.getMessage());
+            ack.acknowledge();
+            sendTerminalSignal(
+                    event,
+                    replyKey,
+                    nonNull(event.executionDomain()),
+                    buildMvsJobName(event.jobRunId()),
+                    null,
+                    null,
+                    "FAILED",
+                    "UNKNOWN_LPAR");
+            return;
+        }
+
+        log.info("Accepted MAINFRAME job from {} | lpar={} nodeId={} targetRef={} jobRunId={}",
+                topic, targetLpar, event.nodeId(), event.targetRef(), event.jobRunId());
 
         ack.acknowledge();
 
-        String replyKey = key != null ? key : event.tenantId() + ":" + event.workflowRunId();
-        workers.submit(() -> executeAndReport(event, replyKey));
+        executeAndReportAsync(event, targetLpar, replyKey);
     }
 
-    private void executeAndReport(JobReadyEvent event, String key) {
+    private void executeAndReportAsync(JobReadyEvent event, String targetLpar, String key) {
         String mvsJobName = buildMvsJobName(event.jobRunId());
-        String jclMessage = "ATLAS " + event.nodeId() + " " + event.targetRef() + " " + event.jobRunId();
-        String status = "SUCCEEDED";
-        String outcomeCode = "SUCCESS";
-
         try {
-            String output = jobService.submitAndWaitForCompletion(
-                    mvsJobName, jclMessage, pollTimeoutMs, pollIntervalMs);
-            log.info("Mainframe job {} completed for jobRunId={} (output {} chars)",
-                    mvsJobName, event.jobRunId(), output.length());
-        } catch (Exception ex) {
-            log.error("Mainframe job {} failed for jobRunId={}: {}",
-                    mvsJobName, event.jobRunId(), ex.getMessage(), ex);
-            status = "FAILED";
-            outcomeCode = "MAINFRAME_ERROR";
-        }
+            String template = orchestrator.resolveTemplatePath(event.targetRef()).isPresent()
+                    ? event.targetRef()
+                    : null;
 
-        sendTerminalSignal(event, key, mvsJobName, status, outcomeCode);
+            Map<String, String> params = new LinkedHashMap<>();
+            if (event.params() != null) {
+                params.putAll(event.params());
+            }
+            params.putIfAbsent("NODE_ID", nonNull(event.nodeId()));
+            params.putIfAbsent("TARGET_REF", nonNull(event.targetRef()));
+            params.putIfAbsent("JOB_RUN_ID", nonNull(event.jobRunId()));
+            params.putIfAbsent("LPAR_ID", targetLpar);
+
+            String jclMessage = "ATLAS " + targetLpar.toUpperCase() + " "
+                    + nonNull(event.nodeId()) + " " + nonNull(event.targetRef()) + " " + event.jobRunId();
+
+            JobSubmissionRequest request = new JobSubmissionRequest(
+                    mvsJobName,
+                    event.jcl(),
+                    template,
+                    params,
+                    jclMessage,
+                    false,
+                    pollTimeoutMs,
+                    event.maxAllowedRc(),
+                    null);
+
+            orchestrator.submitAndAwaitAsync(targetLpar, request, pollTimeoutMs, pollIntervalMs)
+                    .whenComplete((completed, err) -> {
+                        if (err != null) {
+                            Throwable cause = err instanceof CompletionException && err.getCause() != null
+                                    ? err.getCause()
+                                    : err;
+                            log.error("Mainframe job {} on LPAR {} errored for jobRunId={}: {}",
+                                    mvsJobName, targetLpar, event.jobRunId(), cause.getMessage(), cause);
+                            String outcomeCode = cause.getMessage() != null && cause.getMessage().contains("Timed out")
+                                    ? "MAINFRAME_TIMEOUT"
+                                    : "MAINFRAME_ERROR";
+                            sendTerminalSignal(event, key, targetLpar, mvsJobName, null, null, "FAILED", outcomeCode);
+                            return;
+                        }
+
+                        String status = completed.success() ? "SUCCEEDED" : "FAILED";
+                        String outcomeCode = completed.success()
+                                ? "SUCCESS"
+                                : (completed.failureCode() != null ? completed.failureCode() : "MAINFRAME_ERROR");
+                        if (!completed.success()) {
+                            log.warn("Mainframe job {} ({}) on LPAR {} failed: {} ({})",
+                                    mvsJobName, completed.jobId(), targetLpar, completed.retcode(), completed.summary());
+                        } else {
+                            int outLen = completed.output() != null ? completed.output().length() : 0;
+                            log.info("Mainframe job {} ({}) on LPAR {} completed [{}] for jobRunId={} (output {} chars)",
+                                    mvsJobName, completed.jobId(), targetLpar, completed.retcode(), event.jobRunId(), outLen);
+                        }
+                        sendTerminalSignal(event, key, targetLpar, mvsJobName,
+                                completed.jobId(), completed.retcode(), status, outcomeCode);
+                    });
+        } catch (Exception ex) {
+            log.error("Mainframe job {} submission on LPAR {} failed for jobRunId={}: {}",
+                    mvsJobName, targetLpar, event.jobRunId(), ex.getMessage(), ex);
+            sendTerminalSignal(event, key, targetLpar, mvsJobName, null, null, "FAILED", "MAINFRAME_ERROR");
+        }
     }
 
-    private void sendTerminalSignal(JobReadyEvent event, String key,
-            String attemptId, String status, String outcomeCode) {
+    private void sendTerminalSignal(
+            JobReadyEvent event,
+            String key,
+            String targetLpar,
+            String attemptId,
+            String jobId,
+            String retcode,
+            String status,
+            String outcomeCode) {
         try {
             Map<String, Object> signal = new LinkedHashMap<>();
             signal.put("schemaVersion", 1);
@@ -125,13 +209,20 @@ public class MainframeKafkaAgent {
             signal.put("jobRunId", event.jobRunId());
             signal.put("nodeId", event.nodeId());
             signal.put("attemptId", attemptId);
+            signal.put("lparId", targetLpar);
+            if (jobId != null) {
+                signal.put("mainframeJobId", jobId);
+            }
+            if (retcode != null) {
+                signal.put("retcode", retcode);
+            }
             signal.put("execution", Map.of("status", status));
             signal.put("businessOutcome", Map.of("code", outcomeCode));
 
             String json = mapper.writeValueAsString(signal);
             kafka.send(signalTopic, key, json).get(10, TimeUnit.SECONDS);
-            log.info("Published JOB_TERMINAL ({}) to {} for jobRunId={}",
-                    status, signalTopic, event.jobRunId());
+            log.info("Published JOB_TERMINAL ({}) to {} for jobRunId={} (lpar={})",
+                    status, signalTopic, event.jobRunId(), targetLpar);
         } catch (Exception ex) {
             log.error("Failed to publish JOB_TERMINAL for jobRunId={}: {}",
                     event.jobRunId(), ex.getMessage(), ex);
@@ -141,12 +232,16 @@ public class MainframeKafkaAgent {
     private static String buildMvsJobName(String jobRunId) {
         String hex = jobRunId.replace("-", "").toUpperCase();
         String suffix = hex.length() >= 6 ? hex.substring(0, 6) : hex;
-        return "MF" + suffix;
+        return JclFormatter.sanitizeJobName("MF" + suffix);
+    }
+
+    private static String nonNull(String value) {
+        return value == null ? "" : value;
     }
 
     @PreDestroy
     public void shutdown() {
-        workers.shutdown();
+        // Completion futures are managed asynchronously by LparOrchestratorService
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -161,6 +256,9 @@ public class MainframeKafkaAgent {
             String targetRef,
             String connectorType,
             String requestedPriority,
-            String executionDomain) {
+            String executionDomain,
+            String jcl,
+            Map<String, String> params,
+            Integer maxAllowedRc) {
     }
 }
