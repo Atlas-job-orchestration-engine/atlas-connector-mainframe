@@ -74,7 +74,7 @@ public class TargetConfigurationRepository {
 
     public void upsert(TargetSnapshot snapshot, boolean seededDefault) {
         Map<String, String> nc = snapshot.nativeConfig() != null ? snapshot.nativeConfig() : Map.of();
-        String lparId = nc.getOrDefault("lparId", "prod");
+        String lparId = nc.getOrDefault("lparId", "zos");
         String systemRef = nc.getOrDefault("systemRef", "TK5");
         String lparRef = nc.getOrDefault("lparRef", "LPAR-01");
         String jclDsn = nc.getOrDefault("jclDsn", "HERC01.TEST.CNTL(HELLO)");

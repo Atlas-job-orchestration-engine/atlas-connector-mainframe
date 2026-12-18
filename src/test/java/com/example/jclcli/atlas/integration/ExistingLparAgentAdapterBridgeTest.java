@@ -102,18 +102,18 @@ class ExistingLparAgentAdapterBridgeTest {
 
     @BeforeEach
     void setUp() {
-        when(orchestrator.resolveTargetLparId("prod")).thenReturn("prod");
-        when(orchestrator.checkLparHealth("prod")).thenReturn(new LparHealthStatus(
-                "prod", "PROD", "PRD1", "Production", LparBackendMode.MVSMF, "MVSMF", true, false, false, "OK"));
+        when(orchestrator.resolveTargetLparId("zos")).thenReturn("zos");
+        when(orchestrator.checkLparHealth("zos")).thenReturn(new LparHealthStatus(
+                "zos", "IBMZXP", "ZXPL", "IBM Z Xplore", LparBackendMode.MVSMF, "MVSMF", true, false, false, "OK"));
     }
 
     @Test
     void agentPushCallbackDrivesObservedTerminalEventWithoutPollingOrRawSysout() throws Exception {
         String attemptId = "ATT-BRG-01";
         Instant submittedAt = Instant.parse("2026-12-12T04:00:00Z");
-        when(orchestrator.submitJob(eq("prod"), any())).thenReturn(new JobStatusResult(
-                "prod", "MVSMF", "prod-ATTBRG01-9001", "ATTBRG01", "JOB00991",
-                JobLifecycleState.ACTIVE, null, false, null, submittedAt, submittedAt, "Active on prod", null));
+        when(orchestrator.submitJob(eq("zos"), any())).thenReturn(new JobStatusResult(
+                "zos", "MVSMF", "zos-ATTBRG01-9001", "ATTBRG01", "JOB00991",
+                JobLifecycleState.ACTIVE, null, false, null, submittedAt, submittedAt, "Active on zos", null));
 
         ExecutionRequest req = buildRequest("evt-brg-1", "run-brg-1", attemptId);
         executionCommandService.processRawExecutionRequest(
@@ -122,12 +122,12 @@ class ExistingLparAgentAdapterBridgeTest {
         List<ExecutionObservation> prePush = pollObservations(attemptId, 2);
         assertEquals(ObservationKind.COMMAND_ACCEPTED, prePush.get(0).observationKind());
         assertEquals(ObservationKind.SUBMISSION_ACKNOWLEDGED, prePush.get(1).observationKind());
-        assertEquals("TK5:prod:JOB00991:prod-ATTBRG01-9001", prePush.get(1).nativeExecutionId());
+        assertEquals("IBMZXP:zos:JOB00991:zos-ATTBRG01-9001", prePush.get(1).nativeExecutionId());
 
         // Existing LPARAGNT push notification arrives from LparOrchestratorService listener
         Instant completedAt = submittedAt.plusSeconds(12);
         agentPushListener.accept(new JobStatusResult(
-                "prod", "LPARAGNT", "prod-ATTBRG01-9001", "ATTBRG01", "JOB00991",
+                "zos", "LPARAGNT", "zos-ATTBRG01-9001", "ATTBRG01", "JOB00991",
                 JobLifecycleState.SUCCEEDED, "CC 0000", true, null,
                 submittedAt, completedAt, "Job completed", "PRIVATE SYSOUT BUFFER SHOULD NEVER APPEAR"));
 
@@ -170,8 +170,8 @@ class ExistingLparAgentAdapterBridgeTest {
         req.setAttemptNumber(1);
         req.setConnectorType("MAINFRAME");
         req.setJobType("JCL_BATCH_JOB");
-        req.setTargetRef("finance-mainframe-test");
-        req.setTargetVersion(3);
+        req.setTargetRef("zxp-cobhello");
+        req.setTargetVersion(1);
         req.setJobDefinitionVersion(1);
         req.setIdempotencyKey("finance:" + jobRunId + ":1");
         req.setCorrelationId("corr-" + attemptId);

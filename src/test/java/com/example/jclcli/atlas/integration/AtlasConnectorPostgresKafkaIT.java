@@ -90,8 +90,8 @@ class AtlasConnectorPostgresKafkaIT {
                 Integer.class);
         assertNotNull(targetCount);
         assertNotNull(lparCount);
-        assertTrue(targetCount >= 3, "Seeded target_configuration rows must be present");
-        assertTrue(lparCount >= 3, "Seeded lpar_connection rows must be present");
+        assertTrue(targetCount >= 1, "Seeded target_configuration rows must be present");
+        assertTrue(lparCount >= 1, "Seeded lpar_connection rows must be present");
 
         MessageListenerContainer reqContainer = listenerRegistry.getListenerContainer("atlasExecutionRequestListener");
         if (reqContainer != null) {
@@ -114,8 +114,8 @@ class AtlasConnectorPostgresKafkaIT {
         req.setAttemptNumber(1);
         req.setConnectorType("MAINFRAME");
         req.setJobType("JCL_BATCH_JOB");
-        req.setTargetRef("finance-mainframe-test");
-        req.setTargetVersion(3);
+        req.setTargetRef("zxp-cobhello");
+        req.setTargetVersion(1);
         req.setJobDefinitionVersion(1);
         req.setIdempotencyKey("finance:pg-run-1:1");
         req.setCorrelationId("corr-pg");

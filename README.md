@@ -236,27 +236,27 @@ Key: `finance:e2e-run-1797499588`
 Only Atlas/migrations write to PostgreSQL; the connector performs **read-only `SELECT`** queries against these two tables.
 
 ### `lpar_connection` (LPAR agent endpoints — zero credentials)
-| Column | Type | Example Row 1 (`prod`) | Example Row 2 (`uat`) | Example Row 3 (`batch`) |
-|---|---|---|---|---|
-| `lpar_id` (PK) | `TEXT` | `prod` | `uat` | `batch` |
-| `lpar_name` | `TEXT` | `PROD` | `UAT` | `BATCH` |
-| `sid` | `TEXT` | `PRD1` | `UAT1` | `BAT1` |
-| `agent_url` | `TEXT` | `http://127.0.0.1:8080` | `http://127.0.0.1:8081` | `http://127.0.0.1:8082` |
-| `auth_mode` | `TEXT` | `BASIC` | `BASIC` | `BASIC` |
-| `active` | `BOOLEAN` | `true` | `true` | `true` |
+| Column | Type | Example Row (`zos`) |
+|---|---|---|
+| `lpar_id` (PK) | `TEXT` | `zos` |
+| `lpar_name` | `TEXT` | `IBMZXP` |
+| `sid` | `TEXT` | `ZXPL` |
+| `agent_url` | `TEXT` | `http://204.90.115.200:8090` |
+| `auth_mode` | `TEXT` | `ZOS_AGENT` |
+| `active` | `BOOLEAN` | `true` |
 
 ### `target_configuration` (Maps immutable target ref → LPAR + mainframe JCL DSN)
 | Column | Type | Example Row |
 |---|---|---|
 | `tenant_id` (PK) | `TEXT` | `finance` |
-| `target_ref` (PK) | `TEXT` | `finance-mainframe-test` |
-| `target_version` (PK) | `INT` | `3` |
+| `target_ref` (PK) | `TEXT` | `zxp-cobhello` |
+| `target_version` (PK) | `INT` | `1` |
 | `application_id` | `TEXT` | `reconciliation` |
 | `connector_type` | `TEXT` | `MAINFRAME` |
 | `job_type` | `TEXT` | `JCL_BATCH_JOB` |
-| `lpar_id` | `TEXT` | `prod` |
-| `system_ref` | `TEXT` | `TK5` |
-| `lpar_ref` | `TEXT` | `LPAR-01` |
-| `jcl_dsn` | `TEXT` | `HERC01.TEST.CNTL(HELLO)` |
-| `credential_ref` | `TEXT` | `finance-mainframe-credential` |
+| `lpar_id` | `TEXT` | `zos` |
+| `system_ref` | `TEXT` | `IBMZXP` |
+| `lpar_ref` | `TEXT` | `LPAR-ZOS` |
+| `jcl_dsn` | `TEXT` | `ZXP.PUBLIC.JCL(COBHELLO)` |
+| `credential_ref` | `TEXT` | `zos-agent-cred` |
 | `active` | `BOOLEAN` | `true` |

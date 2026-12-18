@@ -162,20 +162,17 @@
     <h2>Send EXECUTION_REQUESTED</h2>
     <label for="preset">Target LPAR Preset</label>
     <select id="preset">
-      <option value="prod">PROD (PRD1) — finance-mainframe-test v3 (HERC01.TEST.CNTL(HELLO))</option>
-      <option value="uat">UAT (UAT1) — finance-mainframe-uat v1 (HERC01.TEST.CNTL(HELLO))</option>
-      <option value="batch">BATCH (BAT1) — finance-mainframe-batch v1 (HERC01.TEST.CNTL(HELLO))</option>
       <option value="zos">IBM Z Xplore (ZXPL) — zxp-cobhello v1 (ZXP.PUBLIC.JCL(COBHELLO))</option>
     </select>
 
     <div class="row">
       <div>
         <label for="targetRef">targetRef</label>
-        <input id="targetRef" value="finance-mainframe-test" />
+        <input id="targetRef" value="zxp-cobhello" />
       </div>
       <div>
         <label for="targetVersion">targetVersion</label>
-        <input id="targetVersion" type="number" value="3" />
+        <input id="targetVersion" type="number" value="1" />
       </div>
     </div>
 
@@ -213,11 +210,10 @@
               <th>Status</th>
               <th>RC</th>
               <th>Duration</th>
-              <th>Actions</th>
             </tr>
           </thead>
           <tbody id="runsBody">
-            <tr><td colspan="7" class="muted">No observations yet. Submit a job on the left.</td></tr>
+            <tr><td colspan="6" class="muted">No observations yet. Submit a job on the left.</td></tr>
           </tbody>
         </table>
       </div>
@@ -239,9 +235,6 @@
 
 <script>
   const PRESETS = {
-    prod: { targetRef: "finance-mainframe-test", targetVersion: 3 },
-    uat: { targetRef: "finance-mainframe-uat", targetVersion: 1 },
-    batch: { targetRef: "finance-mainframe-batch", targetVersion: 1 },
     zos: { targetRef: "zxp-cobhello", targetVersion: 1 }
   };
 
@@ -309,30 +302,11 @@
     }
   });
 
-  async function sendControl(run, action, e) {
-    e.stopPropagation();
-    const res = await fetch("/api/control", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        tenantId: run.tenantId,
-        jobRunId: run.jobRunId,
-        attemptId: run.attemptId,
-        targetRef: run.targetRef,
-        targetVersion: run.targetVersion,
-        nativeExecutionId: run.nativeExecutionId,
-        controlAction: action
-      })
-    });
-    const data = await res.json();
-    if (!res.ok) alert("Control error: " + (data.error || "unknown"));
-  }
-
   function render() {
     const tbody = document.getElementById("runsBody");
     const list = Array.from(runsMap.values()).sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
     if (list.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="7" class="muted">No observations yet. Submit a job on the left.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" class="muted">No observations yet. Submit a job on the left.</td></tr>';
       return;
     }
     tbody.innerHTML = "";
@@ -348,13 +322,7 @@
         <td><span class="status-badge st-${st}">${st}</span></td>
         <td class="mono">${run.returnCode !== null && run.returnCode !== undefined ? run.returnCode : "-"}</td>
         <td class="mono">${run.durationMs !== null && run.durationMs !== undefined ? run.durationMs + " ms" : "-"}</td>
-        <td>
-          <button class="secondary" data-act="RECONCILE">Reconcile</button>
-          <button class="danger" data-act="CANCEL">Cancel</button>
-        </td>
       `;
-      tr.querySelector('[data-act="RECONCILE"]').onclick = (e) => sendControl(run, "RECONCILE", e);
-      tr.querySelector('[data-act="CANCEL"]').onclick = (e) => sendControl(run, "CANCEL", e);
       tbody.appendChild(tr);
     }
 

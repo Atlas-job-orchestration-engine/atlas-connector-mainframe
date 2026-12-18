@@ -119,7 +119,7 @@ class AtlasConnectorE2EIntegrationTest {
         String attemptId = "att-happy-" + UUID.randomUUID().toString().substring(0, 6);
         String key = "finance:" + jobRunId;
 
-        ExecutionRequest req = buildRequest("evt-1", jobRunId, attemptId, "finance-mainframe-test", 3);
+        ExecutionRequest req = buildRequest("evt-1", jobRunId, attemptId, "zxp-cobhello", 1);
         kafkaTemplate.send("atlas.execution.requested.mainframe.v1", key, mapper.writeValueAsString(req)).get();
 
         List<ExecutionObservation> initial = pollObservations(attemptId, 2);
@@ -234,8 +234,8 @@ class AtlasConnectorE2EIntegrationTest {
         req.setJobRunId(jobRunId);
         req.setAttemptId(attemptId);
         req.setConnectorType("MAINFRAME");
-        req.setTargetRef("finance-mainframe-test");
-        req.setTargetVersion(3);
+        req.setTargetRef("zxp-cobhello");
+        req.setTargetVersion(1);
         req.setCorrelationId("corr-" + attemptId);
         req.setControlAction(action);
         req.setControlRequestId(ctrlId);

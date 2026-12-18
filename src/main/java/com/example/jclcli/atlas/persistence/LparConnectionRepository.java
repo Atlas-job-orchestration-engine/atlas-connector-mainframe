@@ -58,7 +58,7 @@ public class LparConnectionRepository {
             cfg.setSid(rs.getString("sid"));
             String authMode = rs.getString("auth_mode");
             cfg.setMode(LparBackendMode.MVSMF);
-            cfg.setWaitMode("ZOS_AGENT".equalsIgnoreCase(authMode) ? LparWaitMode.POLL : LparWaitMode.PUSH);
+            cfg.setWaitMode(LparWaitMode.PUSH);
             cfg.setMvsmfUrl(rs.getString("agent_url"));
             cfg.setMvsmfAuthMode(authMode);
             cfg.setMvsmfUser(properties != null && properties.getMvsmfUser() != null ? properties.getMvsmfUser() : "");

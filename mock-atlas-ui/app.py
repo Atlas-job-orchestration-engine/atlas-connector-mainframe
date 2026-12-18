@@ -340,8 +340,8 @@ class MockAtlasHandler(BaseHTTPRequestHandler):
             try:
                 body = self._read_json()
                 tenant_id = (body.get("tenantId") or "finance").strip()
-                target_ref = (body.get("targetRef") or "finance-mainframe-test").strip()
-                target_version = int(body.get("targetVersion") or 3)
+                target_ref = (body.get("targetRef") or "zxp-cobhello").strip()
+                target_version = int(body.get("targetVersion") or 1)
                 deadline_sec = max(10, int(body.get("deadlineSeconds") or 300))
                 short_id = uuid.uuid4().hex[:8]
                 job_run_id = (body.get("jobRunId") or f"ui-run-{short_id}").strip()

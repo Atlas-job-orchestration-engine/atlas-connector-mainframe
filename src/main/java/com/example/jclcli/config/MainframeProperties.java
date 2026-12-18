@@ -13,9 +13,9 @@ import java.util.Map;
 @ConfigurationProperties(prefix = "mainframe")
 public class MainframeProperties {
 
-    private String defaultLpar = "prod";
+    private String defaultLpar = "zos";
     private String assignedLpar = "";
-    private Path jclTemplatesDir = Path.of("mainframe/templates/jcl");
+    private Path jclTemplatesDir;
     private long defaultPollTimeoutMs = 30000L;
     private long defaultPollIntervalMs = 500L;
     private String mvsmfUser = "";
