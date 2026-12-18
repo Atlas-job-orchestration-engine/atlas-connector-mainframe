@@ -18,6 +18,9 @@ public class MainframeProperties {
     private Path jclTemplatesDir = Path.of("mainframe/templates/jcl");
     private long defaultPollTimeoutMs = 30000L;
     private long defaultPollIntervalMs = 500L;
+    private String mvsmfUser = "";
+    private String mvsmfPassword = "";
+    private TlsConfig tls = new TlsConfig();
     private Map<String, LparConfig> lpars = new LinkedHashMap<>();
 
     // Legacy single-TK5 properties fallback (used only if mainframe.lpars is empty)
@@ -35,22 +38,7 @@ public class MainframeProperties {
 
     @PostConstruct
     public void normalize() {
-        if (lpars.isEmpty()) {
-            LparConfig fallback = new LparConfig();
-            fallback.setId(defaultLpar);
-            fallback.setLparName(defaultLpar.toUpperCase());
-            fallback.setSid("TK5 ");
-            fallback.setMode(LparBackendMode.HERCULES_SOCKET);
-            fallback.setReaderHost(legacyReaderHost);
-            fallback.setReaderPort(legacyReaderPort);
-            if (legacyJclDir != null && !legacyJclDir.isBlank()) {
-                fallback.setJclDir(Path.of(legacyJclDir));
-            }
-            if (legacyPrtFile != null && !legacyPrtFile.isBlank()) {
-                fallback.setPrtFile(Path.of(legacyPrtFile));
-            }
-            lpars.put(defaultLpar.toLowerCase(), fallback);
-        } else {
+        if (!lpars.isEmpty()) {
             Map<String, LparConfig> normalized = new LinkedHashMap<>();
             for (Map.Entry<String, LparConfig> entry : lpars.entrySet()) {
                 String key = entry.getKey().trim().toLowerCase();
@@ -107,6 +95,30 @@ public class MainframeProperties {
         this.defaultPollIntervalMs = defaultPollIntervalMs;
     }
 
+    public String getMvsmfUser() {
+        return mvsmfUser;
+    }
+
+    public void setMvsmfUser(String mvsmfUser) {
+        this.mvsmfUser = mvsmfUser;
+    }
+
+    public String getMvsmfPassword() {
+        return mvsmfPassword;
+    }
+
+    public void setMvsmfPassword(String mvsmfPassword) {
+        this.mvsmfPassword = mvsmfPassword;
+    }
+
+    public TlsConfig getTls() {
+        return tls;
+    }
+
+    public void setTls(TlsConfig tls) {
+        this.tls = tls;
+    }
+
     public Map<String, LparConfig> getLpars() {
         return lpars;
     }
@@ -115,19 +127,83 @@ public class MainframeProperties {
         this.lpars = lpars;
     }
 
+    public static class TlsConfig {
+        private String keystorePath;
+        private String keystorePassword;
+        private String keystoreType = "PKCS12";
+        private String truststorePath;
+        private String truststorePassword;
+        private String truststoreType = "PKCS12";
+
+        public String getKeystorePath() {
+            return keystorePath;
+        }
+
+        public void setKeystorePath(String keystorePath) {
+            this.keystorePath = keystorePath;
+        }
+
+        public String getKeystorePassword() {
+            return keystorePassword;
+        }
+
+        public void setKeystorePassword(String keystorePassword) {
+            this.keystorePassword = keystorePassword;
+        }
+
+        public String getKeystoreType() {
+            return keystoreType;
+        }
+
+        public void setKeystoreType(String keystoreType) {
+            this.keystoreType = keystoreType;
+        }
+
+        public String getTruststorePath() {
+            return truststorePath;
+        }
+
+        public void setTruststorePath(String truststorePath) {
+            this.truststorePath = truststorePath;
+        }
+
+        public String getTruststorePassword() {
+            return truststorePassword;
+        }
+
+        public void setTruststorePassword(String truststorePassword) {
+            this.truststorePassword = truststorePassword;
+        }
+
+        public String getTruststoreType() {
+            return truststoreType;
+        }
+
+        public void setTruststoreType(String truststoreType) {
+            this.truststoreType = truststoreType;
+        }
+    }
+
     public static class LparConfig {
         private String id;
         private String lparName;
         private String sid;
         private String description = "";
-        private LparBackendMode mode = LparBackendMode.AUTO;
+        private LparBackendMode mode = LparBackendMode.MVSMF;
         private LparWaitMode waitMode = LparWaitMode.POLL;
         private String readerHost = "127.0.0.1";
         private int readerPort = 3505;
         private String herculesHttpUrl;
         private String mvsmfUrl;
-        private String mvsmfUser = "HERC01";
-        private String mvsmfPassword = "CUL8TR";
+        private String mvsmfAuthMode = "MTLS";
+        private String mvsmfUser = "";
+        private String mvsmfPassword = "";
+        private String mvsmfKeystorePath;
+        private String mvsmfKeystorePassword;
+        private String mvsmfKeystoreType = "PKCS12";
+        private String mvsmfTruststorePath;
+        private String mvsmfTruststorePassword;
+        private String mvsmfTruststoreType = "PKCS12";
         private Path jclDir;
         private Path prtFile;
 
@@ -225,6 +301,62 @@ public class MainframeProperties {
 
         public void setMvsmfPassword(String mvsmfPassword) {
             this.mvsmfPassword = mvsmfPassword;
+        }
+
+        public String getMvsmfAuthMode() {
+            return mvsmfAuthMode;
+        }
+
+        public void setMvsmfAuthMode(String mvsmfAuthMode) {
+            this.mvsmfAuthMode = mvsmfAuthMode;
+        }
+
+        public String getMvsmfKeystorePath() {
+            return mvsmfKeystorePath;
+        }
+
+        public void setMvsmfKeystorePath(String mvsmfKeystorePath) {
+            this.mvsmfKeystorePath = mvsmfKeystorePath;
+        }
+
+        public String getMvsmfKeystorePassword() {
+            return mvsmfKeystorePassword;
+        }
+
+        public void setMvsmfKeystorePassword(String mvsmfKeystorePassword) {
+            this.mvsmfKeystorePassword = mvsmfKeystorePassword;
+        }
+
+        public String getMvsmfKeystoreType() {
+            return mvsmfKeystoreType;
+        }
+
+        public void setMvsmfKeystoreType(String mvsmfKeystoreType) {
+            this.mvsmfKeystoreType = mvsmfKeystoreType;
+        }
+
+        public String getMvsmfTruststorePath() {
+            return mvsmfTruststorePath;
+        }
+
+        public void setMvsmfTruststorePath(String mvsmfTruststorePath) {
+            this.mvsmfTruststorePath = mvsmfTruststorePath;
+        }
+
+        public String getMvsmfTruststorePassword() {
+            return mvsmfTruststorePassword;
+        }
+
+        public void setMvsmfTruststorePassword(String mvsmfTruststorePassword) {
+            this.mvsmfTruststorePassword = mvsmfTruststorePassword;
+        }
+
+        public String getMvsmfTruststoreType() {
+            return mvsmfTruststoreType;
+        }
+
+        public void setMvsmfTruststoreType(String mvsmfTruststoreType) {
+            this.mvsmfTruststoreType = mvsmfTruststoreType;
         }
 
         public Path getJclDir() {

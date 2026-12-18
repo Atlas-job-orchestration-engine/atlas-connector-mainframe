@@ -19,7 +19,7 @@ import com.example.jclcli.atlas.port.SubmissionReceipt;
 import com.example.jclcli.atlas.security.CanonicalFingerprint;
 import com.example.jclcli.atlas.security.PayloadRedactor;
 import com.example.jclcli.atlas.security.TenantAuthorizationService;
-import com.example.jclcli.atlas.service.ExecutionLifecycleService;
+import com.example.jclcli.atlas.service.ObservationService;
 import com.example.jclcli.atlas.validation.ControlRequestValidator;
 import com.example.jclcli.atlas.validation.ExecutionRequestValidator;
 import com.example.jclcli.atlas.validation.RequestValidationResult;
@@ -70,7 +70,7 @@ class AtlasValidationAndSecurityTest {
         targetResolver.register(new TargetSnapshot(
                 1, "finance", "reconciliation", "finance-mainframe-test", 3,
                 "MAINFRAME", "JCL_BATCH_JOB", 1, "AGENT",
-                "finance-cred", Map.of("systemRef", "TK5", "lparRef", "LPAR-01", "lparId", "prod", "registeredJobRef", "echo-message"),
+                "finance-cred", Map.of("systemRef", "TK5", "lparRef", "LPAR-01", "lparId", "prod", "jclDsn", "HERC01.TEST.CNTL(HELLO)"),
                 "mainframe-params-v1", List.of("businessDate", "MESSAGE"), List.of("businessDate"),
                 "mainframe-monitor-v1", "finance-exit-v1", true, 512));
 
@@ -251,13 +251,12 @@ class AtlasValidationAndSecurityTest {
     @SuppressWarnings("unchecked")
     void existingLparAgentAdapterMapsSubmitObserveCancelAndCapabilitiesTruthfully() throws Exception {
         LparOrchestratorService orchestrator = mock(LparOrchestratorService.class);
-        ObjectProvider<ExecutionLifecycleService> lifecycleProvider = mock(ObjectProvider.class);
+        ObjectProvider<ObservationService> observationProvider = mock(ObjectProvider.class);
         when(orchestrator.resolveTargetLparId("prod")).thenReturn("prod");
-        when(orchestrator.resolveTemplatePath("echo-message")).thenReturn(Optional.of(Path.of("echo-message.jcl")));
         when(orchestrator.checkLparHealth("prod")).thenReturn(new LparHealthStatus(
                 "prod", "PROD", "PRD1", "Prod", LparBackendMode.AUTO, "MVSMF", true, true, true, "UP"));
 
-        ExistingLparAgentAdapter adapter = new ExistingLparAgentAdapter(orchestrator, properties, lifecycleProvider, fixedClock);
+        ExistingLparAgentAdapter adapter = new ExistingLparAgentAdapter(orchestrator, properties, observationProvider, fixedClock);
         TargetSnapshot target = targetResolver.resolve("finance", "finance-mainframe-test", 3).orElseThrow();
 
         // Capabilities explicitly declare nativeIdempotency UNSUPPORTED
@@ -294,12 +293,19 @@ class AtlasValidationAndSecurityTest {
         // Unsupported cancel flag on target returns typed UNSUPPORTED without fake success
         TargetSnapshot noCancelTarget = new TargetSnapshot(
                 1, "finance", "reconciliation", "no-cancel", 1, "MAINFRAME", "JCL_BATCH_JOB", 1,
-                "AGENT", "cred", Map.of("lparId", "prod", "registeredJobRef", "echo-message"),
+                "AGENT", "cred", Map.of("lparId", "prod", "jclDsn", "HERC01.TEST.CNTL(HELLO)"),
                 "p", List.of(), List.of(), "o", "e", false, 512);
         ControlResult cancelRes = adapter.cancel(new ControlRequest(
                 "finance", "job-1", "att-1", "no-cancel", 1, "corr", ControlAction.CANCEL, "c1",
                 "PRD1:prod:JOB00444:prod-ATATT1-123", "stop"), noCancelTarget);
         assertEquals(ControlResult.Outcome.UNSUPPORTED, cancelRes.outcome());
+
+        // Invalid mainframe DSN is rejected by adapter validation
+        TargetSnapshot invalidDsnTarget = new TargetSnapshot(
+                1, "finance", "reconciliation", "bad-dsn", 1, "MAINFRAME", "JCL_BATCH_JOB", 1,
+                "AGENT", "cred", Map.of("lparId", "prod", "jclDsn", "not a valid dsn!"),
+                "p", List.of(), List.of(), "o", "e", true, 512);
+        assertFalse(adapter.validate(invalidDsnTarget).valid());
     }
 
     private ExecutionRequest validRequest() {

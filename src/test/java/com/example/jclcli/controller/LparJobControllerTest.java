@@ -1,6 +1,5 @@
 package com.example.jclcli.controller;
 
-import com.example.jclcli.model.ConsoleCommandResult;
 import com.example.jclcli.model.JobLifecycleState;
 import com.example.jclcli.model.JobStatusResult;
 import com.example.jclcli.model.LparAgentEvent;
@@ -57,9 +56,6 @@ class LparJobControllerTest {
                         JobLifecycleState.SUCCEEDED, "CC 0000", true, null,
                         Instant.now(), Instant.now(), "Completed", null));
 
-        when(orchestrator.executeConsoleCommand("prod", "$DA")).thenReturn(
-                new ConsoleCommandResult("prod", "MVSMF", "$DA", "$HASP000 OK"));
-
         String base = "http://127.0.0.1:" + port;
 
         HttpResponse<String> lparsResp = client.send(
@@ -83,15 +79,6 @@ class LparJobControllerTest {
                 HttpResponse.BodyHandlers.ofString());
         assertEquals(200, statusResp.statusCode());
         assertTrue(statusResp.body().contains("\"state\":\"SUCCEEDED\""));
-
-        HttpResponse<String> consoleResp = client.send(
-                HttpRequest.newBuilder(URI.create(base + "/api/lpars/prod/console"))
-                        .header("Content-Type", "application/json")
-                        .POST(HttpRequest.BodyPublishers.ofString("{\"command\":\"$DA\"}"))
-                        .build(),
-                HttpResponse.BodyHandlers.ofString());
-        assertEquals(200, consoleResp.statusCode());
-        assertTrue(consoleResp.body().contains("$HASP000 OK"));
 
         HttpResponse<String> emptySubmitResp = client.send(
                 HttpRequest.newBuilder(URI.create(base + "/api/lpars/prod/jobs"))

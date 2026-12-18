@@ -1,35 +1,12 @@
 package com.example.jclcli.atlas.observability;
 
-import com.example.jclcli.atlas.persistence.SubmissionIntentRepository.SubmissionIntentRecord;
 import org.slf4j.MDC;
 
 import java.util.Map;
 
-/**
- * Structured logging correlation context across Kafka listeners, workers, and outbox publishing.
- */
 public final class StructuredMdc {
 
     private StructuredMdc() {
-    }
-
-    public static Scope withIntent(SubmissionIntentRecord intent, String eventId, Long observationSequence) {
-        Map<String, String> previous = MDC.getCopyOfContextMap();
-        putIfPresent("eventId", eventId);
-        if (intent != null) {
-            putIfPresent("tenantId", intent.tenantId());
-            putIfPresent("applicationId", intent.applicationId());
-            putIfPresent("workflowRunId", intent.workflowRunId());
-            putIfPresent("nodeId", intent.nodeId());
-            putIfPresent("jobRunId", intent.jobRunId());
-            putIfPresent("attemptId", intent.attemptId());
-            putIfPresent("correlationId", intent.correlationId());
-            putIfPresent("nativeExecutionId", intent.nativeExecutionId());
-        }
-        if (observationSequence != null) {
-            MDC.put("observationSequence", String.valueOf(observationSequence));
-        }
-        return new Scope(previous);
     }
 
     public static Scope withIds(

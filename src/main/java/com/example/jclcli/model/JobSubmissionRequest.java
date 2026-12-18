@@ -15,7 +15,8 @@ public record JobSubmissionRequest(
         @JsonProperty("wait") Boolean waitForCompletion,
         Long timeoutMs,
         Integer maxAllowedRc,
-        String callbackUrl
+        String callbackUrl,
+        String jclDsn
 ) {
     public JobSubmissionRequest(
             String jobName,
@@ -26,6 +27,19 @@ public record JobSubmissionRequest(
             Boolean waitForCompletion,
             Long timeoutMs,
             Integer maxAllowedRc) {
-        this(jobName, jcl, template, params, message, waitForCompletion, timeoutMs, maxAllowedRc, null);
+        this(jobName, jcl, template, params, message, waitForCompletion, timeoutMs, maxAllowedRc, null, null);
+    }
+
+    public JobSubmissionRequest(
+            String jobName,
+            String jcl,
+            String template,
+            Map<String, String> params,
+            String message,
+            Boolean waitForCompletion,
+            Long timeoutMs,
+            Integer maxAllowedRc,
+            String callbackUrl) {
+        this(jobName, jcl, template, params, message, waitForCompletion, timeoutMs, maxAllowedRc, callbackUrl, null);
     }
 }

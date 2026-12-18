@@ -13,7 +13,7 @@
     "systemRef": "TK5",
     "lparRef": "LPAR-01",
     "lparId": "prod",
-    "registeredJobRef": "echo-message"
+    "jclDsn": "HERC01.TEST.CNTL(HELLO)"
   },
   "parameterSchemaRef": "mainframe-params-v1",
   "allowedParameters": ["businessDate", "MESSAGE"],

@@ -349,10 +349,7 @@ class MockAtlasHandler(BaseHTTPRequestHandler):
                 attempt_number = int(body.get("attemptNumber") or 1)
                 params = body.get("parameters")
                 if not isinstance(params, dict):
-                    params = {
-                        "businessDate": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
-                        "MESSAGE": body.get("message") or f"HELLO FROM MOCK ATLAS UI {short_id}",
-                    }
+                    params = {}
 
                 req = {
                     "schemaVersion": 1,

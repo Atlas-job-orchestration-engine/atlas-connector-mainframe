@@ -1,6 +1,5 @@
 package com.example.jclcli.controller;
 
-import com.example.jclcli.model.ConsoleCommandResult;
 import com.example.jclcli.model.JobStatusResult;
 import com.example.jclcli.model.JobSubmissionRequest;
 import com.example.jclcli.model.LparHealthStatus;
@@ -99,13 +98,6 @@ public class LparJobController {
         return orchestrator.cancelJob(lparId, jobName, jobId);
     }
 
-    @PostMapping("/{lparId}/console")
-    public ConsoleCommandResult runConsole(
-            @PathVariable String lparId,
-            @RequestBody ConsoleRequest request) throws IOException {
-        return orchestrator.executeConsoleCommand(lparId, request.command());
-    }
-
     @ExceptionHandler({IllegalArgumentException.class, HttpMessageNotReadableException.class})
     public ResponseEntity<Map<String, String>> handleBadRequest(Exception ex) {
         return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage() != null ? ex.getMessage() : "Bad request"));
@@ -118,8 +110,5 @@ public class LparJobController {
 
     private static boolean isBlank(String value) {
         return value == null || value.isBlank();
-    }
-
-    public record ConsoleRequest(String command) {
     }
 }

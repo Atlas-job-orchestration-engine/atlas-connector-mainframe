@@ -21,7 +21,7 @@ import com.example.jclcli.atlas.port.ReconciliationResult;
 import com.example.jclcli.atlas.port.SubmissionIntent;
 import com.example.jclcli.atlas.port.SubmissionReceipt;
 import com.example.jclcli.atlas.port.ValidationResult;
-import com.example.jclcli.atlas.service.ExecutionLifecycleService;
+import com.example.jclcli.atlas.service.ObservationService;
 import com.example.jclcli.model.JobLifecycleState;
 import com.example.jclcli.model.JobStatusResult;
 import com.example.jclcli.model.JobSubmissionRequest;
@@ -32,6 +32,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
+import java.util.regex.Pattern;
 
 import java.io.IOException;
 import java.time.Clock;
@@ -43,6 +44,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
+import org.springframework.stereotype.Component;
 import java.util.regex.Pattern;
 
 /**
@@ -60,18 +62,18 @@ public class ExistingLparAgentAdapter implements NativeExecutionAdapter, NativeO
 
     private final LparOrchestratorService orchestrator;
     private final AtlasConnectorProperties properties;
-    private final ObjectProvider<ExecutionLifecycleService> lifecycleProvider;
+    private final ObjectProvider<ObservationService> observationProvider;
     private final Clock clock;
     private final Map<String, String> scopedIdByTrackingKey = new java.util.concurrent.ConcurrentHashMap<>();
 
     public ExistingLparAgentAdapter(
             LparOrchestratorService orchestrator,
             AtlasConnectorProperties properties,
-            ObjectProvider<ExecutionLifecycleService> lifecycleProvider,
+            ObjectProvider<ObservationService> observationProvider,
             Clock clock) {
         this.orchestrator = orchestrator;
         this.properties = properties;
-        this.lifecycleProvider = lifecycleProvider;
+        this.observationProvider = observationProvider;
         this.clock = clock;
     }
 
@@ -81,8 +83,8 @@ public class ExistingLparAgentAdapter implements NativeExecutionAdapter, NativeO
     }
 
     private void onExistingAgentCompletion(JobStatusResult status) {
-        ExecutionLifecycleService lifecycle = lifecycleProvider.getIfAvailable();
-        if (lifecycle == null || status == null || status.trackingId() == null) {
+        ObservationService observationService = observationProvider.getIfAvailable();
+        if (observationService == null || status == null || status.trackingId() == null) {
             return;
         }
         String trackingKey = status.lparId() + ":" + status.trackingId();
@@ -106,7 +108,7 @@ public class ExistingLparAgentAdapter implements NativeExecutionAdapter, NativeO
                 status.submittedAt(),
                 status.state().isTerminal() ? status.updatedAt() : null,
                 status.updatedAt() != null ? status.updatedAt() : clock.instant());
-        lifecycle.onNativeEvent(event);
+        observationService.onNativeEvent(event);
     }
 
     @Override
@@ -172,11 +174,11 @@ public class ExistingLparAgentAdapter implements NativeExecutionAdapter, NativeO
                 errors.add("Unknown target LPAR '" + lparId + "'");
             }
         }
-        String jobRef = target.nativeConfig() != null ? target.nativeConfig().get("registeredJobRef") : null;
-        if (jobRef == null || jobRef.isBlank()) {
-            errors.add("Target nativeConfig must specify registeredJobRef");
-        } else if (orchestrator.resolveTemplatePath(jobRef).isEmpty()) {
-            errors.add("Registered JCL template not found for registeredJobRef '" + jobRef + "'");
+        String jclDsn = target.nativeConfig() != null ? target.nativeConfig().get("jclDsn") : null;
+        if (jclDsn == null || jclDsn.isBlank()) {
+            errors.add("Target nativeConfig must specify jclDsn");
+        } else if (!isValidMvsDsn(jclDsn)) {
+            errors.add("Invalid mainframe JCL dataset name (jclDsn) '" + jclDsn + "'");
         }
         return errors.isEmpty() ? ValidationResult.ok() : ValidationResult.invalid(errors);
     }
@@ -199,7 +201,7 @@ public class ExistingLparAgentAdapter implements NativeExecutionAdapter, NativeO
 
         String lparId = orchestrator.resolveTargetLparId(resolveLparId(target));
         String systemRef = resolveSystemRef(target, lparId);
-        String templateName = target.nativeConfig().get("registeredJobRef");
+        String jclDsn = target.nativeConfig() != null ? target.nativeConfig().get("jclDsn") : null;
         String jobName = deriveSafeJobName(request.getAttemptId());
 
         Map<String, String> params = new LinkedHashMap<>();
@@ -211,7 +213,7 @@ public class ExistingLparAgentAdapter implements NativeExecutionAdapter, NativeO
         params.putIfAbsent("LPAR_ID", lparId);
 
         JobSubmissionRequest submission = new JobSubmissionRequest(
-                jobName, null, templateName, params, null, false, null, null, null);
+                jobName, null, null, params, null, false, null, null, null, jclDsn);
         try {
             JobStatusResult result = orchestrator.submitJob(lparId, submission);
             String scopedId = buildScopedNativeId(systemRef, result.lparId(), result.jobId(), result.trackingId());
@@ -597,6 +599,27 @@ public class ExistingLparAgentAdapter implements NativeExecutionAdapter, NativeO
             return null;
         }
         return text.length() > 256 ? text.substring(0, 256) : text;
+    }
+
+    private static final Pattern MVS_DSN_PATTERN = Pattern.compile(
+            "^(?:[A-Z@#$][A-Z0-9@#$]{0,7}(?:\\.[A-Z@#$][A-Z0-9@#$]{0,7})*)(?:\\([A-Z@#$][A-Z0-9@#$]{0,7}\\))?$");
+
+    private static boolean isValidMvsDsn(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return false;
+        }
+        String s = raw.trim().toUpperCase(Locale.ROOT);
+        if (s.startsWith("//'") && s.endsWith("'") && s.length() > 4) {
+            s = s.substring(3, s.length() - 1);
+        } else if (s.startsWith("'") && s.endsWith("'") && s.length() > 2) {
+            s = s.substring(1, s.length() - 1);
+        }
+        int parenIdx = s.indexOf('(');
+        String baseDsn = parenIdx >= 0 ? s.substring(0, parenIdx) : s;
+        if (baseDsn.isEmpty() || baseDsn.length() > 44) {
+            return false;
+        }
+        return MVS_DSN_PATTERN.matcher(s).matches();
     }
 
     private static boolean isBlank(String s) {

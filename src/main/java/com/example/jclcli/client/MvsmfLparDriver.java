@@ -1,20 +1,29 @@
 package com.example.jclcli.client;
 
 import com.example.jclcli.config.MainframeProperties.LparConfig;
-import com.example.jclcli.model.ConsoleCommandResult;
 import com.example.jclcli.model.JobLifecycleState;
 import com.example.jclcli.model.JobStatusResult;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import javax.net.ssl.KeyManager;
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.TrustManagerFactory;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyStore;
+import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -22,6 +31,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -33,6 +43,7 @@ public class MvsmfLparDriver implements LparDriver {
 
     private final ObjectMapper mapper;
     private final HttpClient httpClient;
+    private final ConcurrentHashMap<String, HttpClient> tlsClients = new ConcurrentHashMap<>();
 
     public MvsmfLparDriver(ObjectMapper mapper) {
         this.mapper = mapper;
@@ -52,11 +63,20 @@ public class MvsmfLparDriver implements LparDriver {
             return false;
         }
         try {
+            if (isZosAgent(lpar)) {
+                HttpRequest req = requestBuilder(lpar, "/agent/health")
+                        .timeout(Duration.ofSeconds(3))
+                        .GET()
+                        .build();
+                HttpResponse<String> resp = clientFor(lpar).send(req, HttpResponse.BodyHandlers.ofString());
+                return resp.statusCode() >= 200 && resp.statusCode() < 300;
+            }
             HttpRequest req = requestBuilder(lpar, "/zosmf/info")
                     .timeout(Duration.ofSeconds(2))
                     .GET()
                     .build();
-            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            HttpClient client = clientFor(lpar);
+            HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() >= 200 && resp.statusCode() < 300) {
                 return true;
             }
@@ -65,7 +85,7 @@ public class MvsmfLparDriver implements LparDriver {
                     .timeout(Duration.ofSeconds(2))
                     .GET()
                     .build();
-            HttpResponse<String> jobsResp = httpClient.send(jobsReq, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> jobsResp = client.send(jobsReq, HttpResponse.BodyHandlers.ofString());
             return jobsResp.statusCode() >= 200 && jobsResp.statusCode() < 300;
         } catch (Exception ex) {
             return false;
@@ -81,9 +101,53 @@ public class MvsmfLparDriver implements LparDriver {
                 .PUT(HttpRequest.BodyPublishers.ofString(formattedJcl, StandardCharsets.UTF_8))
                 .build();
 
-        HttpResponse<String> resp = send(req, "submit JCL to mvsMF");
+        HttpResponse<String> resp = send(lpar, req, "submit JCL to mvsMF");
         JsonNode node = parseJson(resp.body(), "submit JCL response");
         return mapJobNode(lpar.getId(), node, 0, Instant.now());
+    }
+
+    @Override
+    public JobStatusResult submitDataset(LparConfig lpar, String jclDsn) throws IOException {
+        ensureConfigured(lpar);
+        if (isZosAgent(lpar)) {
+            String payload = mapper.writeValueAsString(Map.of("jclDsn", jclDsn.trim()));
+            HttpRequest req = requestBuilder(lpar, "/agent/jobs")
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> resp = send(lpar, req, "submit JCL dataset " + jclDsn + " to z/OS agent");
+            JsonNode node = parseJson(resp.body(), "submit JCL dataset response");
+            return mapJobNode(lpar.getId(), node, 0, Instant.now());
+        }
+        String fileRef = formatDatasetFileRef(jclDsn);
+        String payload = mapper.writeValueAsString(Map.of("file", fileRef));
+        HttpRequest req = requestBuilder(lpar, "/zosmf/restjobs/jobs")
+                .timeout(Duration.ofSeconds(10))
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8))
+                .build();
+
+        HttpResponse<String> resp = send(lpar, req, "submit JCL dataset " + fileRef + " to mvsMF");
+        JsonNode node = parseJson(resp.body(), "submit JCL dataset response");
+        return mapJobNode(lpar.getId(), node, 0, Instant.now());
+    }
+
+    private static String formatDatasetFileRef(String jclDsn) {
+        if (jclDsn == null || jclDsn.isBlank()) {
+            throw new IllegalArgumentException("jclDsn must not be blank");
+        }
+        String trimmed = jclDsn.trim().toUpperCase(Locale.ROOT);
+        if (trimmed.startsWith("//'")) {
+            return trimmed;
+        }
+        if (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length() >= 2) {
+            return "//" + trimmed;
+        }
+        if (trimmed.startsWith("//")) {
+            trimmed = trimmed.substring(2);
+        }
+        return "//'" + trimmed + "'";
     }
 
     @Override
@@ -97,13 +161,23 @@ public class MvsmfLparDriver implements LparDriver {
         boolean hasJobName = jobName != null && !jobName.isBlank();
         boolean hasJobId = jobId != null && !jobId.isBlank();
 
+        if (isZosAgent(lpar) && hasJobId) {
+            HttpRequest req = requestBuilder(lpar, "/agent/jobs/" + encode(jobId))
+                    .timeout(Duration.ofSeconds(8))
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = send(lpar, req, "query job status from z/OS agent");
+            JsonNode node = parseJson(resp.body(), "z/OS agent job status response");
+            return mapJobNode(lpar.getId(), node, maxAllowedRc, null);
+        }
+
         if (hasJobName && hasJobId) {
             String path = "/zosmf/restjobs/jobs/" + encode(jobName) + "/" + encode(jobId);
             HttpRequest req = requestBuilder(lpar, path)
                     .timeout(Duration.ofSeconds(8))
                     .GET()
                     .build();
-            HttpResponse<String> resp = send(req, "query job status from mvsMF");
+            HttpResponse<String> resp = send(lpar, req, "query job status from mvsMF");
             JsonNode node = parseJson(resp.body(), "job status response");
             return mapJobNode(lpar.getId(), node, maxAllowedRc, null);
         }
@@ -144,7 +218,7 @@ public class MvsmfLparDriver implements LparDriver {
                 .timeout(Duration.ofSeconds(10))
                 .GET()
                 .build();
-        HttpResponse<String> resp = send(req, "list jobs from mvsMF");
+        HttpResponse<String> resp = send(lpar, req, "list jobs from mvsMF");
         JsonNode arr = parseJson(resp.body(), "job list response");
         List<JobStatusResult> jobs = new ArrayList<>();
         if (arr.isArray()) {
@@ -158,6 +232,9 @@ public class MvsmfLparDriver implements LparDriver {
     @Override
     public String fetchJobOutput(LparConfig lpar, String jobName, String jobId, int minPrtLine) throws IOException {
         ensureConfigured(lpar);
+        if (isZosAgent(lpar)) {
+            return "";
+        }
         String resolvedJobName = jobName;
         String resolvedJobId = jobId;
         if (resolvedJobId == null || resolvedJobId.isBlank() || resolvedJobName == null || resolvedJobName.isBlank()) {
@@ -175,7 +252,7 @@ public class MvsmfLparDriver implements LparDriver {
                 .timeout(Duration.ofSeconds(10))
                 .GET()
                 .build();
-        HttpResponse<String> filesResp = send(filesReq, "list spool files from mvsMF");
+        HttpResponse<String> filesResp = send(lpar, filesReq, "list spool files from mvsMF");
         JsonNode filesNode = parseJson(filesResp.body(), "spool files response");
 
         if (!filesNode.isArray() || filesNode.isEmpty()) {
@@ -195,7 +272,7 @@ public class MvsmfLparDriver implements LparDriver {
                     .timeout(Duration.ofSeconds(10))
                     .GET()
                     .build();
-            HttpResponse<String> recResp = send(recReq, "read spool records from mvsMF");
+            HttpResponse<String> recResp = send(lpar, recReq, "read spool records from mvsMF");
             combined.append("=== DD: ").append(ddName);
             if (!stepName.isBlank()) {
                 combined.append(" (STEP: ").append(stepName).append(")");
@@ -219,28 +296,11 @@ public class MvsmfLparDriver implements LparDriver {
                 .header("Content-Type", "application/json")
                 .PUT(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
                 .build();
-        send(req, "cancel job in mvsMF");
+        send(lpar, req, "cancel job in mvsMF");
         return new JobStatusResult(
                 lpar.getId(), BACKEND_NAME, null, jobName, jobId,
                 JobLifecycleState.CANCELLED, "CANCELLED", false, "CANCELLED",
                 null, Instant.now(), "Cancel requested via mvsMF", null);
-    }
-
-    @Override
-    public ConsoleCommandResult executeConsoleCommand(LparConfig lpar, String command) throws IOException {
-        ensureConfigured(lpar);
-        // Strip optional Hercules-style leading '/' so both "$DA" and "/$DA" work against mvsMF
-        String mvsCmd = command == null ? "" : command.trim().replaceFirst("^/+", "");
-        String payload = mapper.writeValueAsString(Map.of("cmd", mvsCmd));
-        HttpRequest req = requestBuilder(lpar, "/zosmf/restconsoles/consoles/defcn")
-                .timeout(Duration.ofSeconds(10))
-                .header("Content-Type", "application/json")
-                .PUT(HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8))
-                .build();
-        HttpResponse<String> resp = send(req, "execute console command in mvsMF");
-        JsonNode node = parseJson(resp.body(), "console response");
-        String output = text(node, "cmd-response", resp.body());
-        return new ConsoleCommandResult(lpar.getId(), BACKEND_NAME, mvsCmd, output);
     }
 
     private JobStatusResult mapJobNode(String lparId, JsonNode node, int maxAllowedRc, Instant submittedAt) {
@@ -345,17 +405,26 @@ public class MvsmfLparDriver implements LparDriver {
 
     private HttpRequest.Builder requestBuilder(LparConfig lpar, String path) {
         String base = lpar.getMvsmfUrl().replaceAll("/+$", "");
-        String creds = lpar.getMvsmfUser() + ":" + lpar.getMvsmfPassword();
-        String auth = "Basic " + Base64.getEncoder().encodeToString(creds.getBytes(StandardCharsets.UTF_8));
-        return HttpRequest.newBuilder()
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(URI.create(base + path))
-                .header("Authorization", auth)
                 .header("X-CSRF-ZOSMF-HEADER", "true");
+        if (!"MTLS".equalsIgnoreCase(lpar.getMvsmfAuthMode())
+                && lpar.getMvsmfUser() != null && !lpar.getMvsmfUser().isBlank()) {
+            String creds = lpar.getMvsmfUser() + ":" + (lpar.getMvsmfPassword() != null ? lpar.getMvsmfPassword() : "");
+            String auth = "Basic " + Base64.getEncoder().encodeToString(creds.getBytes(StandardCharsets.UTF_8));
+            builder.header("Authorization", auth);
+        }
+        return builder;
     }
 
     private HttpResponse<String> send(HttpRequest req, String action) throws IOException {
+        return send(null, req, action);
+    }
+
+    private HttpResponse<String> send(LparConfig lpar, HttpRequest req, String action) throws IOException {
         try {
-            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            HttpClient client = clientFor(lpar);
+            HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
                 throw new IOException("Failed to " + action + " (HTTP " + resp.statusCode() + "): " + resp.body());
             }
@@ -383,6 +452,77 @@ public class MvsmfLparDriver implements LparDriver {
     private static String text(JsonNode node, String field, String fallback) {
         JsonNode child = node.path(field);
         return child.isMissingNode() || child.isNull() ? fallback : child.asString(fallback);
+    }
+
+    private HttpClient clientFor(LparConfig lpar) throws IOException {
+        if (lpar == null || (isBlank(lpar.getMvsmfKeystorePath()) && isBlank(lpar.getMvsmfTruststorePath()))) {
+            return httpClient;
+        }
+        String cacheKey = String.join("|",
+                String.valueOf(lpar.getId()),
+                String.valueOf(lpar.getMvsmfKeystorePath()),
+                String.valueOf(lpar.getMvsmfKeystoreType()),
+                String.valueOf(lpar.getMvsmfTruststorePath()),
+                String.valueOf(lpar.getMvsmfTruststoreType()));
+        HttpClient cached = tlsClients.get(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
+        SSLContext sslContext = buildSslContext(lpar);
+        HttpClient created = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(3))
+                .sslContext(sslContext)
+                .build();
+        HttpClient existing = tlsClients.putIfAbsent(cacheKey, created);
+        return existing != null ? existing : created;
+    }
+
+    private static SSLContext buildSslContext(LparConfig lpar) throws IOException {
+        try {
+            KeyManager[] keyManagers = null;
+            if (!isBlank(lpar.getMvsmfKeystorePath())) {
+                String ksType = isBlank(lpar.getMvsmfKeystoreType()) ? "PKCS12" : lpar.getMvsmfKeystoreType();
+                char[] ksPass = lpar.getMvsmfKeystorePassword() != null
+                        ? lpar.getMvsmfKeystorePassword().toCharArray()
+                        : new char[0];
+                KeyStore ks = KeyStore.getInstance(ksType);
+                try (InputStream in = Files.newInputStream(Path.of(lpar.getMvsmfKeystorePath()))) {
+                    ks.load(in, ksPass);
+                }
+                KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+                kmf.init(ks, ksPass);
+                keyManagers = kmf.getKeyManagers();
+            }
+
+            TrustManager[] trustManagers = null;
+            if (!isBlank(lpar.getMvsmfTruststorePath())) {
+                String tsType = isBlank(lpar.getMvsmfTruststoreType()) ? "PKCS12" : lpar.getMvsmfTruststoreType();
+                char[] tsPass = lpar.getMvsmfTruststorePassword() != null
+                        ? lpar.getMvsmfTruststorePassword().toCharArray()
+                        : new char[0];
+                KeyStore ts = KeyStore.getInstance(tsType);
+                try (InputStream in = Files.newInputStream(Path.of(lpar.getMvsmfTruststorePath()))) {
+                    ts.load(in, tsPass);
+                }
+                TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+                tmf.init(ts);
+                trustManagers = tmf.getTrustManagers();
+            }
+
+            SSLContext ctx = SSLContext.getInstance("TLS");
+            ctx.init(keyManagers, trustManagers, new SecureRandom());
+            return ctx;
+        } catch (Exception ex) {
+            throw new IOException("Failed to initialize mTLS SSLContext for LPAR " + lpar.getId() + ": " + ex.getMessage(), ex);
+        }
+    }
+
+    private static boolean isZosAgent(LparConfig lpar) {
+        return lpar != null && "ZOS_AGENT".equalsIgnoreCase(lpar.getMvsmfAuthMode());
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.isBlank();
     }
 
     private static String encode(String val) {

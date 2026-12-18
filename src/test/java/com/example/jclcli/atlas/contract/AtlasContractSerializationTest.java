@@ -21,7 +21,7 @@ class AtlasContractSerializationTest {
 
     @Test
     void exampleFixturesDeserializeAndMatchContractInvariants() throws Exception {
-        String reqJson = Files.readString(Path.of("examples/execution-request.json"));
+        String reqJson = Files.readString(Path.of("src/test/resources/examples/execution-request.json"));
         ExecutionRequest req = mapper.readValue(reqJson, ExecutionRequest.class);
         assertEquals(1, req.getSchemaVersion());
         assertEquals("EXECUTION_REQUESTED", req.getEventType());
@@ -29,7 +29,7 @@ class AtlasContractSerializationTest {
         assertEquals("JCL_BATCH_JOB", req.getJobType());
         assertTrue(reqJson.contains("2026-12-12T03:30:00Z"));
 
-        String obsJson = Files.readString(Path.of("examples/execution-observation.json"));
+        String obsJson = Files.readString(Path.of("src/test/resources/examples/execution-observation.json"));
         ExecutionObservation obs = mapper.readValue(obsJson, ExecutionObservation.class);
         assertEquals(1, obs.schemaVersion());
         assertEquals("EXECUTION_OBSERVED", obs.eventType());
@@ -45,27 +45,27 @@ class AtlasContractSerializationTest {
         assertFalse(roundTrip.contains("@class"));
 
         ExecutionControlRequest cancel = mapper.readValue(
-                Files.readString(Path.of("examples/cancellation-request.json")), ExecutionControlRequest.class);
+                Files.readString(Path.of("src/test/resources/examples/cancellation-request.json")), ExecutionControlRequest.class);
         assertEquals("EXECUTION_CONTROL_REQUESTED", cancel.getEventType());
         assertEquals("CANCEL", cancel.getControlAction());
 
         ExecutionControlRequest reconcile = mapper.readValue(
-                Files.readString(Path.of("examples/reconciliation-request.json")), ExecutionControlRequest.class);
+                Files.readString(Path.of("src/test/resources/examples/reconciliation-request.json")), ExecutionControlRequest.class);
         assertEquals("RECONCILE", reconcile.getControlAction());
 
         TargetSnapshot target = mapper.readValue(
-                Files.readString(Path.of("examples/target-configuration.json")), TargetSnapshot.class);
+                Files.readString(Path.of("src/test/resources/examples/target-configuration.json")), TargetSnapshot.class);
         assertEquals(3, target.targetVersion());
         assertEquals("JCL_BATCH_JOB", target.jobType());
     }
 
     @Test
     void schemaFilesDefineAllRequiredContractFieldsAndAllowedEnums() throws Exception {
-        JsonNode reqSchema = mapper.readTree(Path.of("contracts/execution-request-v1.schema.json").toFile());
+        JsonNode reqSchema = mapper.readTree(Path.of("src/test/resources/contracts/execution-request-v1.schema.json").toFile());
         assertEquals(1, reqSchema.path("properties").path("schemaVersion").path("const").asInt());
         assertTrue(reqSchema.path("required").toString().contains("submissionDeadlineAt"));
 
-        JsonNode obsSchema = mapper.readTree(Path.of("contracts/execution-observation-v1.schema.json").toFile());
+        JsonNode obsSchema = mapper.readTree(Path.of("src/test/resources/contracts/execution-observation-v1.schema.json").toFile());
         List<String> obsRequired = new java.util.ArrayList<>();
         obsSchema.path("required").forEach(n -> obsRequired.add(n.asString()));
         assertTrue(obsRequired.containsAll(List.of(
@@ -76,7 +76,7 @@ class AtlasContractSerializationTest {
         assertEquals("UNDETERMINED", obsSchema.path("properties").path("businessOutcome")
                 .path("properties").path("code").path("const").asString());
 
-        JsonNode ctrlSchema = mapper.readTree(Path.of("contracts/execution-control-v1.schema.json").toFile());
+        JsonNode ctrlSchema = mapper.readTree(Path.of("src/test/resources/contracts/execution-control-v1.schema.json").toFile());
         assertTrue(ctrlSchema.path("properties").path("controlAction").path("enum").toString().contains("CANCEL"));
         assertTrue(ctrlSchema.path("properties").path("controlAction").path("enum").toString().contains("RECONCILE"));
     }

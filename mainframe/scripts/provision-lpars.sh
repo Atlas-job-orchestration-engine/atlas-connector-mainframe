@@ -111,23 +111,6 @@ while IFS='|' read -r id lparname lparnum sid cpuserial cpumodel cnslport reader
   sed -e "s/\${LPAR_ID}/${id}/g" \
       -e "s/\${LPAR_NAME}/${lparname}/g" \
       -e "s/\${SID}/${sid}/g" \
-      -e "s/\${MVSMF_PORT}/${mvsmfhttp}/g" \
-      "${MAINFRAME_DIR}/templates/jcl/verify-lpar.jcl" \
-      > "${dest}/jcl/lpar-setup/01_verify_lpar.jcl"
-
-  sed -e "s/\${LPAR_NAME}/${lparname}/g" \
-      -e "s/\${SID}/${sid}/g" \
-      "${MAINFRAME_DIR}/templates/jcl/set-smf-sid.jcl" \
-      > "${dest}/jcl/lpar-setup/02_set_smf_sid.jcl"
-
-  sed -e "s/\${LPAR_NAME}/${lparname}/g" \
-      -e "s/\${MVSMF_PORT}/${mvsmfhttp}/g" \
-      "${MAINFRAME_DIR}/templates/jcl/check-httpd-port.jcl" \
-      > "${dest}/jcl/lpar-setup/03_check_httpd_port.jcl"
-
-  sed -e "s/\${LPAR_ID}/${id}/g" \
-      -e "s/\${LPAR_NAME}/${lparname}/g" \
-      -e "s/\${SID}/${sid}/g" \
       -e "s/\${CALLBACK_HOST}/127.0.0.1/g" \
       -e "s/\${CALLBACK_PORT}/9080/g" \
       "${MAINFRAME_DIR}/templates/jcl/agntprm.txt" \

@@ -4,8 +4,6 @@ import com.example.jclcli.atlas.contract.ExecutionObservation;
 import com.example.jclcli.atlas.contract.ExecutionRequest;
 import com.example.jclcli.atlas.contract.ExecutionStatus;
 import com.example.jclcli.atlas.contract.ObservationKind;
-import com.example.jclcli.atlas.persistence.SubmissionIntentRepository;
-import com.example.jclcli.atlas.persistence.SubmissionIntentRepository.SubmissionIntentRecord;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -79,17 +77,21 @@ class AtlasConnectorPostgresKafkaIT {
 
     @Autowired private KafkaTemplate<String, String> kafkaTemplate;
     @Autowired private KafkaListenerEndpointRegistry listenerRegistry;
-    @Autowired private SubmissionIntentRepository intentRepo;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private ObjectMapper mapper;
 
     @Test
-    void verifiesFlywayPostgresPartialIndexesAndEndToEndKafkaFlow() throws Exception {
-        Integer partialIdxCount = jdbc.queryForObject(
-                "SELECT count(*) FROM pg_indexes WHERE indexname LIKE 'ix_pg_%'",
+    void verifiesReadOnlyPostgresTablesAndEndToEndKafkaFlow() throws Exception {
+        Integer targetCount = jdbc.queryForObject(
+                "SELECT count(*) FROM target_configuration WHERE active = TRUE",
                 Integer.class);
-        assertNotNull(partialIdxCount);
-        assertTrue(partialIdxCount >= 4, "PostgreSQL partial indexes from V2 migration must be present");
+        Integer lparCount = jdbc.queryForObject(
+                "SELECT count(*) FROM lpar_connection WHERE active = TRUE",
+                Integer.class);
+        assertNotNull(targetCount);
+        assertNotNull(lparCount);
+        assertTrue(targetCount >= 3, "Seeded target_configuration rows must be present");
+        assertTrue(lparCount >= 3, "Seeded lpar_connection rows must be present");
 
         MessageListenerContainer reqContainer = listenerRegistry.getListenerContainer("atlasExecutionRequestListener");
         if (reqContainer != null) {
@@ -124,18 +126,6 @@ class AtlasConnectorPostgresKafkaIT {
 
         kafkaTemplate.send("atlas.execution.requested.mainframe.v1", key, mapper.writeValueAsString(req)).get();
 
-        Instant deadline = Instant.now().plusSeconds(30);
-        while (Instant.now().isBefore(deadline)) {
-            var opt = intentRepo.findByTenantAndAttempt("finance", "pg-run-1", attemptId);
-            if (opt.isPresent() && opt.get().executionStatus() == ExecutionStatus.SUCCEEDED) {
-                break;
-            }
-            Thread.sleep(100);
-        }
-
-        SubmissionIntentRecord finalRec = intentRepo.findByTenantAndAttempt("finance", "pg-run-1", attemptId).orElseThrow();
-        assertEquals(ExecutionStatus.SUCCEEDED, finalRec.executionStatus());
-
         Map<String, Object> props = Map.of(
                 ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers(),
                 ConsumerConfig.GROUP_ID_CONFIG, "pg-it-verifier-" + UUID.randomUUID(),
@@ -144,8 +134,8 @@ class AtlasConnectorPostgresKafkaIT {
                 props, new StringDeserializer(), new StringDeserializer()).createConsumer()) {
             consumer.subscribe(Collections.singletonList("atlas.execution.observed.v1"));
             List<ExecutionObservation> observed = new ArrayList<>();
-            Instant pollDeadline = Instant.now().plusSeconds(15);
-            while (Instant.now().isBefore(pollDeadline) && observed.size() < 5) {
+            Instant pollDeadline = Instant.now().plusSeconds(20);
+            while (Instant.now().isBefore(pollDeadline) && observed.size() < 2) {
                 ConsumerRecords<String, String> recs = consumer.poll(Duration.ofMillis(200));
                 for (ConsumerRecord<String, String> rec : recs) {
                     if (rec.value().contains("\"attemptId\":\"" + attemptId + "\"")) {
@@ -154,9 +144,11 @@ class AtlasConnectorPostgresKafkaIT {
                     }
                 }
             }
-            assertEquals(5, observed.size());
-            assertEquals(ObservationKind.NATIVE_TERMINAL, observed.get(observed.size() - 1).observationKind());
-            assertEquals("UNDETERMINED", observed.get(observed.size() - 1).businessOutcome().code());
+            assertTrue(observed.size() >= 2, "Expected COMMAND_ACCEPTED and SUBMISSION_ACKNOWLEDGED");
+            assertEquals(ObservationKind.COMMAND_ACCEPTED, observed.get(0).observationKind());
+            assertEquals(ObservationKind.SUBMISSION_ACKNOWLEDGED, observed.get(1).observationKind());
+            assertEquals(ExecutionStatus.SUBMITTED, observed.get(1).executionStatus());
+            assertEquals("UNDETERMINED", observed.get(1).businessOutcome().code());
         }
     }
 }

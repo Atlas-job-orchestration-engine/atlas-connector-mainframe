@@ -162,9 +162,10 @@
     <h2>Send EXECUTION_REQUESTED</h2>
     <label for="preset">Target LPAR Preset</label>
     <select id="preset">
-      <option value="prod">PROD (PRD1) — finance-mainframe-test v3 (echo-message)</option>
-      <option value="uat">UAT (UAT1) — finance-mainframe-uat v1 (verify-lpar)</option>
-      <option value="batch">BATCH (BAT1) — finance-mainframe-batch v1 (verify-lpar)</option>
+      <option value="prod">PROD (PRD1) — finance-mainframe-test v3 (HERC01.TEST.CNTL(HELLO))</option>
+      <option value="uat">UAT (UAT1) — finance-mainframe-uat v1 (HERC01.TEST.CNTL(HELLO))</option>
+      <option value="batch">BATCH (BAT1) — finance-mainframe-batch v1 (HERC01.TEST.CNTL(HELLO))</option>
+      <option value="zos">IBM Z Xplore (ZXPL) — zxp-cobhello v1 (ZXP.PUBLIC.JCL(COBHELLO))</option>
     </select>
 
     <div class="row">
@@ -189,11 +190,8 @@
       </div>
     </div>
 
-    <label for="message">MESSAGE parameter</label>
-    <input id="message" value="HELLO FROM MOCK ATLAS WEB UI" />
-
-    <label for="businessDate">businessDate parameter</label>
-    <input id="businessDate" value="2026-12-14" />
+    <label for="parametersJson">Parameters (JSON, optional — JCL DSN comes from PostgreSQL)</label>
+    <textarea id="parametersJson" rows="3" placeholder='Optional, e.g. {"businessDate":"2026-12-14"}' style="width:100%; background:var(--bg); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:9px 10px; font-size:12px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; margin-bottom:12px;"></textarea>
 
     <button class="submit-btn" id="submitBtn">Publish to Kafka (EXECUTION_REQUESTED)</button>
     <div class="banner muted" id="submitBanner">Publishes directly to <code>atlas.execution.requested.mainframe.v1</code> and listens on <code>atlas.execution.observed.v1</code>.</div>
@@ -243,7 +241,8 @@
   const PRESETS = {
     prod: { targetRef: "finance-mainframe-test", targetVersion: 3 },
     uat: { targetRef: "finance-mainframe-uat", targetVersion: 1 },
-    batch: { targetRef: "finance-mainframe-batch", targetVersion: 1 }
+    batch: { targetRef: "finance-mainframe-batch", targetVersion: 1 },
+    zos: { targetRef: "zxp-cobhello", targetVersion: 1 }
   };
 
   let runsMap = new Map();
@@ -277,15 +276,20 @@
     const banner = document.getElementById("submitBanner");
     btn.disabled = true;
     try {
+      const rawParams = document.getElementById("parametersJson").value.trim();
+      let parsedParams = {};
+      if (rawParams) {
+        parsedParams = JSON.parse(rawParams);
+        if (!parsedParams || typeof parsedParams !== "object" || Array.isArray(parsedParams)) {
+          throw new Error("Parameters must be a JSON object");
+        }
+      }
       const payload = {
         tenantId: document.getElementById("tenantId").value.trim(),
         targetRef: document.getElementById("targetRef").value.trim(),
         targetVersion: parseInt(document.getElementById("targetVersion").value, 10),
         deadlineSeconds: parseInt(document.getElementById("deadlineSeconds").value, 10),
-        parameters: {
-          businessDate: document.getElementById("businessDate").value.trim(),
-          MESSAGE: document.getElementById("message").value
-        }
+        parameters: parsedParams
       };
       const res = await fetch("/api/submit", {
         method: "POST",

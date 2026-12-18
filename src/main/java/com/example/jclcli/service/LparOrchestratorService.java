@@ -1,12 +1,9 @@
 package com.example.jclcli.service;
 
-import com.example.jclcli.client.HerculesSocketLparDriver;
 import com.example.jclcli.client.LparDriver;
 import com.example.jclcli.client.MvsmfLparDriver;
 import com.example.jclcli.config.MainframeProperties;
 import com.example.jclcli.config.MainframeProperties.LparConfig;
-import com.example.jclcli.jcl.JclFormatter;
-import com.example.jclcli.model.ConsoleCommandResult;
 import com.example.jclcli.model.JobLifecycleState;
 import com.example.jclcli.model.JobStatusResult;
 import com.example.jclcli.model.JobSubmissionRequest;
@@ -17,6 +14,8 @@ import com.example.jclcli.model.LparWaitMode;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import com.example.jclcli.atlas.persistence.LparConnectionRepository;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
@@ -62,7 +61,7 @@ public class LparOrchestratorService {
 
     private final MainframeProperties properties;
     private final MvsmfLparDriver mvsmfDriver;
-    private final HerculesSocketLparDriver herculesDriver;
+    private final LparConnectionRepository lparConnectionRepository;
     private final ObjectMapper mapper;
     private final HttpClient webhookClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
@@ -83,20 +82,28 @@ public class LparOrchestratorService {
 
     public LparOrchestratorService(
             MainframeProperties properties,
+            MvsmfLparDriver mvsmfDriver) {
+        this(properties, mvsmfDriver, null, new ObjectMapper());
+    }
+
+    public LparOrchestratorService(
+            MainframeProperties properties,
             MvsmfLparDriver mvsmfDriver,
-            HerculesSocketLparDriver herculesDriver) {
-        this(properties, mvsmfDriver, herculesDriver, new ObjectMapper());
+            ObjectMapper mapper) {
+        this(properties, mvsmfDriver, null, mapper);
     }
 
     @Autowired
     public LparOrchestratorService(
             MainframeProperties properties,
             MvsmfLparDriver mvsmfDriver,
-            HerculesSocketLparDriver herculesDriver,
+            ObjectProvider<LparConnectionRepository> lparConnectionRepositoryProvider,
             ObjectMapper mapper) {
         this.properties = properties;
         this.mvsmfDriver = mvsmfDriver;
-        this.herculesDriver = herculesDriver;
+        this.lparConnectionRepository = lparConnectionRepositoryProvider != null
+                ? lparConnectionRepositoryProvider.getIfAvailable()
+                : null;
         this.mapper = mapper;
     }
 
@@ -120,24 +127,15 @@ public class LparOrchestratorService {
 
     private LparHealthStatus checkHealth(LparConfig lpar) {
         boolean mvsmfUp = mvsmfDriver.isReachable(lpar);
-        boolean hercHttpUp = herculesDriver.isHerculesHttpReachable(lpar);
-        boolean readerUp = herculesDriver.isReaderReachable(lpar);
-
-        String active = switch (lpar.getMode()) {
-            case MVSMF -> mvsmfDriver.backendName();
-            case HERCULES_SOCKET -> herculesDriver.backendName();
-            case AUTO -> mvsmfUp ? mvsmfDriver.backendName() : herculesDriver.backendName();
-        };
+        String active = mvsmfDriver.backendName();
 
         Instant lastHeartbeat = agentHeartbeats.get(lpar.getId());
         boolean pushActive = lastHeartbeat != null && lastHeartbeat.isAfter(Instant.now().minusSeconds(120));
         LparWaitMode effectiveWait = effectiveWaitMode(lpar);
 
-        String details = String.format(
-                "reader=%s:%d (%s), herculesHttp=%s (%s), mvsmf=%s (%s), lparAgent=%s, waitMode=%s",
-                lpar.getReaderHost(), lpar.getReaderPort(), readerUp ? "UP" : "DOWN",
-                lpar.getHerculesHttpUrl(), hercHttpUp ? "UP" : "DOWN",
+        String details = String.format("agentUrl=%s (%s), authMode=%s, lparAgent=%s, waitMode=%s",
                 lpar.getMvsmfUrl(), mvsmfUp ? "UP" : "DOWN",
+                lpar.getMvsmfAuthMode(),
                 pushActive ? "UP" : "DOWN",
                 effectiveWait);
 
@@ -149,8 +147,8 @@ public class LparOrchestratorService {
                 lpar.getMode(),
                 active,
                 mvsmfUp,
-                hercHttpUp,
-                readerUp,
+                false,
+                false,
                 details,
                 pushActive,
                 lastHeartbeat);
@@ -173,13 +171,11 @@ public class LparOrchestratorService {
             throws IOException, InterruptedException {
         LparConfig lpar = resolveLpar(lparId);
         LparDriver driver = selectDriver(lpar);
-        String formattedJcl = resolveJcl(request);
-        String extractedName = JclFormatter.extractJobName(formattedJcl);
-        String jobName = extractedName != null
-                ? extractedName
-                : JclFormatter.sanitizeJobName(request.jobName());
+        boolean isDsnSubmission = !isBlank(request.jclDsn());
+        String formattedJcl = isDsnSubmission ? null : request.jcl();
+        String jobName = sanitizeJobName(request.jobName());
 
-        int minPrtLine = herculesDriver.snapshotPrinterLineCount(lpar);
+        int minPrtLine = 0;
         String trackingId = lpar.getId() + "-" + jobName + "-"
                 + UUID.randomUUID().toString().substring(0, 8);
         int maxAllowedRc = request.maxAllowedRc() != null ? request.maxAllowedRc() : 0;
@@ -202,10 +198,21 @@ public class LparOrchestratorService {
 
         JobStatusResult initial;
         try {
-            initial = driver.submitJob(lpar, jobName, formattedJcl);
+            initial = isDsnSubmission
+                    ? driver.submitDataset(lpar, request.jclDsn().trim())
+                    : driver.submitJob(lpar, jobName, formattedJcl);
         } catch (IOException | RuntimeException ex) {
             removeFromPending(tracked);
             throw ex;
+        }
+
+        if (!isBlank(initial.jobName())) {
+            String resolvedJobName = initial.jobName().trim().toUpperCase(Locale.ROOT);
+            if (!resolvedJobName.equals(tracked.jobName)) {
+                removeFromPending(tracked);
+                tracked.jobName = resolvedJobName;
+                registerPending(tracked);
+            }
         }
 
         tracked.jobId = initial.jobId();
@@ -217,7 +224,7 @@ public class LparOrchestratorService {
         JobStatusResult result = initial.withTrackingId(trackingId);
         tracked.lastStatus = result;
 
-        BufferedAgentEvent early = consumeMatchingBufferedEvent(lpar.getId(), jobName, tracked.jobId());
+        BufferedAgentEvent early = consumeMatchingBufferedEvent(lpar.getId(), tracked.jobName(), tracked.jobId());
         if (early != null) {
             removeFromPending(tracked);
             completeTrackedFromAgentEvent(lpar, tracked, early.event());
@@ -225,7 +232,7 @@ public class LparOrchestratorService {
             long timeoutMs = request.timeoutMs() != null
                     ? request.timeoutMs()
                     : properties.getDefaultPollTimeoutMs();
-            if (effectiveWaitMode(lpar) == LparWaitMode.POLL && callbackUrl != null) {
+            if (effectiveWaitMode(lpar) == LparWaitMode.POLL && (callbackUrl != null || !completionListeners.isEmpty())) {
                 asyncExecutor.execute(() -> {
                     try {
                         waitForCompletion(lpar.getId(), trackingId, timeoutMs, properties.getDefaultPollIntervalMs());
@@ -349,6 +356,13 @@ public class LparOrchestratorService {
                 tracked.lastStatus = status;
                 tracked.completionFuture().complete(status);
                 deliverWebhookIfConfigured(tracked, status);
+                for (Consumer<JobStatusResult> listener : completionListeners) {
+                    try {
+                        listener.accept(status);
+                    } catch (Exception ex) {
+                        log.warn("Completion listener failed for {}: {}", trackingId, ex.getMessage());
+                    }
+                }
                 return status;
             }
             Thread.sleep(Math.max(100L, pollIntervalMs));
@@ -425,7 +439,7 @@ public class LparOrchestratorService {
         if (upper.startsWith("JOB") && upper.length() > 3 && upper.substring(3).chars().allMatch(Character::isDigit)) {
             status = driver.getJobStatus(lpar, "", upper, 0, 0);
         } else {
-            String jobName = JclFormatter.sanitizeJobName(upper);
+            String jobName = sanitizeJobName(upper);
             status = driver.getJobStatus(lpar, jobName, null, 0, 0);
         }
         String output = "";
@@ -455,28 +469,15 @@ public class LparOrchestratorService {
                     throw ex;
                 }
             }
-            if (tracked.driver() instanceof MvsmfLparDriver && lpar.getPrtFile() != null) {
-                return herculesDriver.fetchJobOutput(
-                        lpar, tracked.jobName(), tracked.jobId(), tracked.minPrtLine());
-            }
             return "";
         }
         LparDriver driver = selectDriver(lpar);
         String upper = idOrJobName.trim().toUpperCase(Locale.ROOT);
         boolean isJobId = upper.startsWith("JOB") && upper.length() > 3
                 && upper.substring(3).chars().allMatch(Character::isDigit);
-        try {
-            return isJobId
-                    ? driver.fetchJobOutput(lpar, "", upper, 0)
-                    : driver.fetchJobOutput(lpar, JclFormatter.sanitizeJobName(upper), null, 0);
-        } catch (IOException ex) {
-            if (driver instanceof MvsmfLparDriver && isNotFound(ex) && lpar.getPrtFile() != null) {
-                return isJobId
-                        ? herculesDriver.fetchJobOutput(lpar, "", upper, 0)
-                        : herculesDriver.fetchJobOutput(lpar, JclFormatter.sanitizeJobName(upper), null, 0);
-            }
-            throw ex;
-        }
+        return isJobId
+                ? driver.fetchJobOutput(lpar, "", upper, 0)
+                : driver.fetchJobOutput(lpar, sanitizeJobName(upper), null, 0);
     }
 
     public List<JobStatusResult> listJobs(String lparId, String prefix) throws IOException {
@@ -488,66 +489,19 @@ public class LparOrchestratorService {
     public JobStatusResult cancelJob(String lparId, String jobName, String jobId) throws IOException {
         LparConfig lpar = resolveLpar(lparId);
         LparDriver driver = selectDriver(lpar);
-        return driver.cancelJob(lpar, JclFormatter.sanitizeJobName(jobName), jobId);
-    }
-
-    public ConsoleCommandResult executeConsoleCommand(String lparId, String command) throws IOException {
-        if (command == null || command.isBlank()) {
-            throw new IllegalArgumentException("Console command cannot be blank");
-        }
-        LparConfig lpar = resolveLpar(lparId);
-        LparDriver driver = selectDriver(lpar);
-        return driver.executeConsoleCommand(lpar, command.trim());
-    }
-
-    public Optional<Path> resolveTemplatePath(String targetRef) {
-        if (targetRef == null || targetRef.isBlank() || properties.getJclTemplatesDir() == null) {
-            return Optional.empty();
-        }
-        Path base = properties.getJclTemplatesDir().toAbsolutePath().normalize();
-        String normalizedName = targetRef.trim().toLowerCase(Locale.ROOT);
-        List<String> candidates = normalizedName.endsWith(".jcl")
-                ? List.of(normalizedName)
-                : List.of(normalizedName + ".jcl", targetRef.trim() + ".jcl", targetRef.trim());
-
-        for (String candidate : candidates) {
-            Path resolved = base.resolve(candidate).normalize();
-            if (resolved.startsWith(base) && Files.isRegularFile(resolved)) {
-                return Optional.of(resolved);
-            }
-        }
-        return Optional.empty();
+        return driver.cancelJob(lpar, sanitizeJobName(jobName), jobId);
     }
 
     private JobStatusResult refreshTrackedJob(LparConfig lpar, TrackedJob tracked) throws IOException {
         if (tracked.lastStatus != null && tracked.lastStatus.state().isTerminal()) {
             return tracked.lastStatus;
         }
-        JobStatusResult current;
-        try {
-            current = tracked.driver().getJobStatus(
-                    lpar,
-                    tracked.jobName(),
-                    tracked.jobId(),
-                    tracked.minPrtLine(),
-                    tracked.maxAllowedRc());
-        } catch (IOException ex) {
-            if (tracked.driver() instanceof MvsmfLparDriver && isNotFound(ex) && lpar.getPrtFile() != null) {
-                // JES2 prints and purges non-held MSGCLASS=A jobs immediately; check printer spool
-                current = checkPrinterSpoolFallback(lpar, tracked);
-            } else {
-                throw ex;
-            }
-        }
-
-        if (current.state() == JobLifecycleState.UNKNOWN
-                && tracked.driver() instanceof MvsmfLparDriver
-                && lpar.getPrtFile() != null) {
-            JobStatusResult prtFallback = checkPrinterSpoolFallback(lpar, tracked);
-            if (prtFallback.state().isTerminal() || prtFallback.state() == JobLifecycleState.ACTIVE) {
-                current = prtFallback;
-            }
-        }
+        JobStatusResult current = tracked.driver().getJobStatus(
+                lpar,
+                tracked.jobName(),
+                tracked.jobId(),
+                tracked.minPrtLine(),
+                tracked.maxAllowedRc());
 
         String jobId = (current.jobId() != null && !current.jobId().isBlank())
                 ? current.jobId()
@@ -573,32 +527,6 @@ public class LparOrchestratorService {
                 current.output());
         tracked.lastStatus = enriched;
         return enriched;
-    }
-
-    private JobStatusResult checkPrinterSpoolFallback(LparConfig lpar, TrackedJob tracked) throws IOException {
-        JobStatusResult prtStatus = herculesDriver.getJobStatus(
-                lpar,
-                tracked.jobName(),
-                tracked.jobId(),
-                tracked.minPrtLine(),
-                tracked.maxAllowedRc());
-        if (prtStatus.state().isTerminal()) {
-            return new JobStatusResult(
-                    lpar.getId(),
-                    tracked.driver().backendName() + "+PRT",
-                    tracked.trackingId(),
-                    prtStatus.jobName(),
-                    prtStatus.jobId(),
-                    prtStatus.state(),
-                    prtStatus.retcode(),
-                    prtStatus.success(),
-                    prtStatus.failureCode(),
-                    tracked.submittedAt(),
-                    prtStatus.updatedAt(),
-                    prtStatus.summary() + " (printed & purged from JES2 spool)",
-                    prtStatus.output());
-        }
-        return prtStatus;
     }
 
     private static boolean isNotFound(IOException ex) {
@@ -792,22 +720,6 @@ public class LparOrchestratorService {
                 throw ex;
             }
         }
-        if (lpar.getPrtFile() != null) {
-            // If JES2 is actively flushing MSGCLASS=A printer output right after $HASP395, allow brief local file flush
-            for (int attempt = 0; attempt < 3; attempt++) {
-                String prtOut = herculesDriver.fetchJobOutput(lpar, tracked.jobName(), jobId, tracked.minPrtLine());
-                if (prtOut != null && !prtOut.isBlank()
-                        && !prtOut.startsWith("No spooled output found")) {
-                    return prtOut;
-                }
-                try {
-                    Thread.sleep(150);
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
-            }
-        }
         return "";
     }
 
@@ -881,55 +793,31 @@ public class LparOrchestratorService {
         return s == null || s.isBlank();
     }
 
-    private String resolveJcl(JobSubmissionRequest req) throws IOException {
-        if (req.jcl() != null && !req.jcl().isBlank()) {
-            String rendered = JclFormatter.renderTemplate(req.jcl(), req.params());
-            String withCard = JclFormatter.ensureJobCard(rendered, req.jobName());
-            return JclFormatter.format80ColumnDeck(withCard);
+    private static String sanitizeJobName(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "MFJOB001";
         }
-
-        if (req.template() != null && !req.template().isBlank()) {
-            Path templatePath = resolveTemplatePath(req.template())
-                    .orElseThrow(() -> new IllegalArgumentException("JCL template not found: " + req.template()));
-            String rawTemplate = Files.readString(templatePath, StandardCharsets.UTF_8);
-            Map<String, String> merged = new LinkedHashMap<>();
-            if (req.params() != null) {
-                for (Map.Entry<String, String> entry : req.params().entrySet()) {
-                    String val = entry.getValue() == null
-                            ? ""
-                            : entry.getValue().replace('\t', ' ').replace("\r", "").replace("\n", " ");
-                    merged.put(entry.getKey(), val);
-                }
-            }
-            String rawName = req.jobName() != null && !req.jobName().isBlank()
-                    ? req.jobName()
-                    : merged.getOrDefault("JOBNAME", req.template());
-            merged.put("JOBNAME", JclFormatter.sanitizeJobName(rawName));
-
-            String rawMessage = merged.containsKey("MESSAGE") ? merged.get("MESSAGE") : req.message();
-            merged.put("MESSAGE", JclFormatter.sanitizeLine80(rawMessage));
-
-            String rendered = JclFormatter.renderTemplate(rawTemplate, merged);
-            String withCard = JclFormatter.ensureJobCard(rendered, merged.get("JOBNAME"));
-            return JclFormatter.format80ColumnDeck(withCard);
+        String cleaned = raw.trim().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9@#$]", "");
+        if (cleaned.isEmpty()) {
+            return "MFJOB001";
         }
-
-        return JclFormatter.buildMessageJcl(req.jobName(), req.message());
+        if (Character.isDigit(cleaned.charAt(0))) {
+            cleaned = "J" + cleaned;
+        }
+        return cleaned.length() > 8 ? cleaned.substring(0, 8) : cleaned;
     }
 
     private LparDriver selectDriver(LparConfig lpar) {
-        LparBackendMode mode = lpar.getMode() != null ? lpar.getMode() : LparBackendMode.AUTO;
-        return switch (mode) {
-            case MVSMF -> mvsmfDriver;
-            case HERCULES_SOCKET -> herculesDriver;
-            case AUTO -> mvsmfDriver.isReachable(lpar) ? mvsmfDriver : herculesDriver;
-        };
+        return mvsmfDriver;
     }
 
     private List<LparConfig> visibleLpars() {
         String assigned = properties.getAssignedLpar();
         if (assigned == null || assigned.isBlank() || "*".equals(assigned.trim())) {
-            return new ArrayList<>(properties.getLpars().values());
+            if (!properties.getLpars().isEmpty()) {
+                return new ArrayList<>(properties.getLpars().values());
+            }
+            return lparConnectionRepository != null ? lparConnectionRepository.findAllActive() : List.of();
         }
         return List.of(resolveLpar(assigned));
     }
@@ -949,9 +837,11 @@ public class LparOrchestratorService {
                             + "' and cannot serve LPAR '" + key + "'");
         }
         LparConfig cfg = properties.getLpars().get(key);
+        if (cfg == null && lparConnectionRepository != null) {
+            cfg = lparConnectionRepository.findActiveById(key).orElse(null);
+        }
         if (cfg == null) {
-            throw new IllegalArgumentException("Unknown LPAR '" + key + "'. Configured LPARs: "
-                    + properties.getLpars().keySet());
+            throw new IllegalArgumentException("Unknown LPAR '" + key + "' in PostgreSQL lpar_connection");
         }
         return cfg;
     }
@@ -968,7 +858,7 @@ public class LparOrchestratorService {
         private final String trackingId;
         private final String lparId;
         private final LparDriver driver;
-        private final String jobName;
+        private volatile String jobName;
         private volatile String jobId;
         private final int minPrtLine;
         private final int maxAllowedRc;
