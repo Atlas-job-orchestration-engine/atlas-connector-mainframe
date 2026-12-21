@@ -1,4 +1,9 @@
-target/
-.vscode/
-__pycache__/
-*.pyc
+vault-sim/store/
+**/target/
+**/out/
+**/fat/
+*.jar
+**/.env
+**/__pycache__/
+
+.run-logs/

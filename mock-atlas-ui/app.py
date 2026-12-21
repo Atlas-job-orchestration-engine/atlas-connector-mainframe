@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Standalone Mock Atlas Web UI communicating with the Mainframe Connector strictly over Kafka."""
 
 from __future__ import annotations
 
@@ -24,7 +23,7 @@ PORT = int(os.environ.get("MOCK_ATLAS_PORT", "8888"))
 BOOTSTRAP_SERVERS = os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
 EXECUTION_TOPIC = os.environ.get("ATLAS_EXECUTION_TOPIC", "atlas.execution.requested.mainframe.v1")
 CONTROL_TOPIC = os.environ.get("ATLAS_CONTROL_TOPIC", "atlas.execution.control.mainframe.v1")
-OBSERVATION_TOPIC = os.environ.get("ATLAS_OBSERVATION_TOPIC", "atlas.execution.observed.v1")
+OBSERVATION_TOPIC = os.environ.get("ATLAS_OBSERVATION_TOPIC", "atlas.execution.observed.mainframe.v1")
 CONNECTOR_BASE_URL = os.environ.get("CONNECTOR_BASE_URL", "http://localhost:9080").rstrip("/")
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -46,8 +45,6 @@ def parse_iso_utc(ts: str | None) -> datetime | None:
 
 
 class RunStore:
-    """Thread-safe store for Atlas requests and incoming Kafka EXECUTION_OBSERVED events."""
-
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._runs: dict[str, dict[str, Any]] = {}
@@ -239,7 +236,6 @@ class MockAtlasHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, format: str, *args: Any) -> None:
-        # Keep console logs clean
         pass
 
     def _send_json(self, code: int, payload: Any) -> None:
@@ -308,23 +304,6 @@ class MockAtlasHandler(BaseHTTPRequestHandler):
                 pass
             finally:
                 STORE.unsubscribe(q)
-            return
-
-        if parsed.path == "/api/spool":
-            qs = urllib.parse.parse_qs(parsed.query)
-            lpar_id = qs.get("lparId", [""])[0]
-            tracking_id = qs.get("trackingId", [""])[0]
-            if not lpar_id or not tracking_id:
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "lparId and trackingId are required"})
-                return
-            target_url = f"{CONNECTOR_BASE_URL}/api/lpars/{urllib.parse.quote(lpar_id)}/jobs/{urllib.parse.quote(tracking_id)}?includeOutput=true"
-            try:
-                with urllib.request.urlopen(target_url, timeout=5) as resp:
-                    self._send_json(HTTPStatus.OK, json.loads(resp.read().decode("utf-8")))
-            except urllib.error.HTTPError as err:
-                self._send_json(err.code, {"error": err.read().decode("utf-8", errors="replace")})
-            except Exception as ex:
-                self._send_json(HTTPStatus.BAD_GATEWAY, {"error": str(ex)})
             return
 
         if parsed.path == "/api/clear":

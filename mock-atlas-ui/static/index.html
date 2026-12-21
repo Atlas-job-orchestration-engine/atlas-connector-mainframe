@@ -162,13 +162,13 @@
     <h2>Send EXECUTION_REQUESTED</h2>
     <label for="preset">Target LPAR Preset</label>
     <select id="preset">
-      <option value="zos">IBM Z Xplore (ZXPL) — zxp-cobhello v1 (ZXP.PUBLIC.JCL(COBHELLO))</option>
+      <option value="t001">T001 (PRD1) — t001-prdtest1 v1 (HERC01.TEST.CNTL(PRDTEST1))</option>
     </select>
 
     <div class="row">
       <div>
         <label for="targetRef">targetRef</label>
-        <input id="targetRef" value="zxp-cobhello" />
+        <input id="targetRef" value="t001-prdtest1" />
       </div>
       <div>
         <label for="targetVersion">targetVersion</label>
@@ -220,22 +220,15 @@
     </div>
 
     <div class="card" id="detailCard" style="display:none;">
-      <div style="display:flex; justify-content:space-between; align-items:center;">
-        <h2 style="margin:0;">Observation Timeline: <span id="detailTitle" class="mono"></span></h2>
-        <button class="secondary" id="spoolBtn" style="display:none;">Fetch Mainframe JES Spool</button>
-      </div>
+      <h2 style="margin:0;">Observation Timeline: <span id="detailTitle" class="mono"></span></h2>
       <div id="timelineContainer"></div>
-      <div id="spoolContainer" style="display:none;">
-        <h3 style="font-size:0.85rem; margin:14px 0 4px 0; color:var(--accent);">Mainframe JES2 Spool Output</h3>
-        <pre id="spoolOutput"></pre>
-      </div>
     </div>
   </section>
 </main>
 
 <script>
   const PRESETS = {
-    zos: { targetRef: "zxp-cobhello", targetVersion: 1 }
+    t001: { targetRef: "t001-prdtest1", targetVersion: 1 }
   };
 
   let runsMap = new Map();
@@ -313,7 +306,7 @@
     for (const run of list) {
       const tr = document.createElement("tr");
       if (run.attemptKey === selectedAttemptKey) tr.className = "selected";
-      tr.onclick = () => { selectedAttemptKey = run.attemptKey; document.getElementById("spoolContainer").style.display = "none"; render(); };
+      tr.onclick = () => { selectedAttemptKey = run.attemptKey; render(); };
       const st = run.status || "UNKNOWN";
       tr.innerHTML = `
         <td><div class="mono">${run.jobRunId || "-"}</div><div class="muted mono">${run.attemptId}</div></td>
@@ -337,24 +330,8 @@
     const container = document.getElementById("timelineContainer");
     container.innerHTML = "";
 
-    const spoolBtn = document.getElementById("spoolBtn");
-    const parts = (selected.nativeExecutionId || "").split(":");
-    if (parts.length >= 4 && parts[0] !== "SIM") {
-      spoolBtn.style.display = "inline-block";
-      spoolBtn.onclick = async () => {
-        const outEl = document.getElementById("spoolOutput");
-        document.getElementById("spoolContainer").style.display = "block";
-        outEl.textContent = "Loading mainframe JES2 spool...";
-        const r = await fetch(`/api/spool?lparId=${encodeURIComponent(parts[1])}&trackingId=${encodeURIComponent(parts[3])}`);
-        const d = await r.json();
-        outEl.textContent = d.output || JSON.stringify(d, null, 2);
-      };
-    } else {
-      spoolBtn.style.display = "none";
-    }
-
     if (!selected.observations || selected.observations.length === 0) {
-      container.innerHTML = '<div class="muted" style="margin-top:8px;">Waiting for connector observations on <code>atlas.execution.observed.v1</code>...</div>';
+      container.innerHTML = '<div class="muted" style="margin-top:8px;">Waiting for connector observations on <code>atlas.execution.observed.mainframe.v1</code>...</div>';
       return;
     }
     for (const obs of selected.observations) {
@@ -399,7 +376,6 @@
     await fetch("/api/clear", { method: "POST" });
     runsMap.clear();
     selectedAttemptKey = null;
-    document.getElementById("spoolContainer").style.display = "none";
     render();
   });
 

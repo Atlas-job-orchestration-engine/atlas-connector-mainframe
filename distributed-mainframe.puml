@@ -1,0 +1,51 @@
+@startuml
+title Approach 2 — Distributed Mainframe Agents on IBM Z
+skinparam linetype ortho
+skinparam shadowing false
+skinparam packageTitleAlignment left
+skinparam roundcorner 0
+skinparam defaultFontName SansSerif
+skinparam defaultFontColor #183047
+skinparam ArrowColor #475569
+skinparam ArrowFontSize 12
+skinparam nodesep 85
+skinparam ranksep 42
+skinparam rectangleBorderColor #64748B
+skinparam rectangleBackgroundColor #F1F5F9
+skinparam databaseBorderColor #64748B
+skinparam databaseBackgroundColor #F1F5F9
+
+rectangle "Atlas Orchestrator" as Atlas #CDECF7
+queue "Kafka topic\n**command**" as Commands #FFF1C7
+queue "Kafka topic\n**observations**\nJob status" as Observations #FFF1C7
+rectangle "**Mainframe Connector**\nSubmit JCL via HTTPS" as Connector #CDECF7
+
+Atlas -[#2563EB]down-> Commands
+Commands -[#2563EB]down-> Connector
+Observations -[#15803D]up---> Atlas
+
+rectangle " " as L1 #F8FAFC {
+    rectangle "**Atlas Agent 1**\nLPAR 1 · z/OS\nLocal JCL submission\nSDSF monitoring" as A1 #BBF7D0
+    rectangle "**JES2**" as J1
+    rectangle "Execute JCL batch job" as B1
+    database "**JES Spool**\nRC and output" as S1
+    A1 --> J1
+    J1 --> B1
+    B1 --> S1
+    A1 ..> S1
+}
+rectangle " " as LN #F8FAFC {
+    rectangle "**Atlas Agent N**\nLPAR 2 … N · z/OS\nLocal JCL submission\nSDSF monitoring" as AN #BBF7D0
+    rectangle "**JES2**" as JN
+    rectangle "Execute JCL batch job" as BN
+    database "**JES Spool**\nRC and output" as SN
+    AN --> JN
+    JN --> BN
+    BN --> SN
+    AN ..> SN
+}
+Connector -[#2563EB]down-> A1
+A1 -[#15803D]up-> Observations
+Connector -[#2563EB]down-> AN
+AN -[#15803D]up-> Observations
+@enduml
